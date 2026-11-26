@@ -1920,23 +1920,27 @@ err_closedir:
 	return ret;
 }
 
+bool erofs_nid_is_whiteout(struct erofs_sb_info *sbi, erofs_nid_t nid)
+{
+	struct erofs_inode inode = { .sbi = sbi, .nid = nid };
+	int ret;
+
+	ret = erofs_read_inode_from_disk(&inode);
+	if (ret) {
+		erofs_err("failed to check DT_WHT: %s",
+			  erofs_strerror(ret));
+		DBG_BUGON(1);
+		return false;
+	}
+	return erofs_inode_is_whiteout(&inode);
+}
+
 bool erofs_dentry_is_wht(struct erofs_sb_info *sbi, struct erofs_dentry *d)
 {
 	if (!(d->flags & EROFS_DENTRY_FLAG_VALIDNID))
 		return erofs_inode_is_whiteout(d->inode);
-	if (d->type == EROFS_FT_CHRDEV) {
-		struct erofs_inode ei = { .sbi = sbi, .nid = d->nid };
-		int ret;
-
-		ret = erofs_read_inode_from_disk(&ei);
-		if (ret) {
-			erofs_err("failed to check DT_WHT: %s",
-				  erofs_strerror(ret));
-			DBG_BUGON(1);
-			return false;
-		}
-		return erofs_inode_is_whiteout(&ei);
-	}
+	if (d->type == EROFS_FT_CHRDEV)
+		return erofs_nid_is_whiteout(sbi, d->nid);
 	return false;
 }
 

@@ -728,6 +728,7 @@ static int erofs_rebuild_basedir_dirent_iter(struct erofs_dir_context *ctx)
 		goto out;
 	}
 
+	ret = 0;
 	if (d->type == EROFS_FT_UNKNOWN) {
 		d->nid = ctx->de_nid;
 		d->type = ctx->de_ftype;
@@ -742,21 +743,24 @@ static int erofs_rebuild_basedir_dirent_iter(struct erofs_dir_context *ctx)
 		/* The base image appears to be corrupted */
 		DBG_BUGON(1);
 		ret = -EFSCORRUPTED;
-		goto out;
-	} else {
+	} else if (S_ISDIR(d->inode->i_mode)) {
 		struct erofs_inode *inode = d->inode;
 
+		/* the upper directory hides this whiteout */
+		if (ctx->de_ftype == EROFS_FT_CHRDEV &&
+		    erofs_nid_is_whiteout(dir->sbi, ctx->de_nid))
+			ret = erofs_set_ovl_xattr(inode,
+					EROFS_OVL_XATTR_OPAQUE, "y", 1);
+
 		/* update sub-directories only for recursively loading */
-		if (S_ISDIR(inode->i_mode) &&
-		    (ctx->de_ftype == EROFS_FT_DIR ||
-		     ctx->de_ftype == EROFS_FT_UNKNOWN)) {
+		if (ctx->de_ftype == EROFS_FT_DIR ||
+		    ctx->de_ftype == EROFS_FT_UNKNOWN) {
 			erofs_remove_ihash(inode);
 			inode->dev = dir->sbi->dev;
 			inode->i_ino[1] = ctx->de_nid;
 			erofs_insert_ihash(inode);
 		}
 	}
-	ret = 0;
 out:
 	free(dname);
 	return ret;
@@ -790,6 +794,13 @@ int erofs_rebuild_load_basedir(struct erofs_inode *dir, u64 *nr_subdirs,
 		DBG_BUGON(1);
 		return 0;
 	}
+
+	/* the lower opaque directory gets merged */
+	if (erofs_has_ovl_xattr(&fakeinode, EROFS_OVL_XATTR_OPAQUE))
+		ret = erofs_set_ovl_xattr(dir, EROFS_OVL_XATTR_OPAQUE, "y", 1);
+	erofs_inode_free_xattrs(&fakeinode);
+	if (ret)
+		return ret;
 
 	ctx = (struct erofs_rebuild_dir_context) {
 		.ctx.dir = &fakeinode,
