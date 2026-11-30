@@ -43,6 +43,22 @@ AS_CASE([$host_os], [mingw*], [
 ])
 AC_PROG_INSTALL
 
+dnl Restricted Darwin environments can deny sysctl -n kern.argmax.
+dnl Libtool leaves max_cmd_len empty when that probe fails, so numeric
+dnl comparisons during archive linking emit "integer expression expected".
+AS_CASE([$build_os:$host_os], [darwin*:darwin*], [
+  AS_IF([test -z "$lt_cv_sys_max_cmd_len"], [
+    lt_cv_sys_max_cmd_len=$(
+      arg_max=$(getconf ARG_MAX 2>/dev/null)
+      if test "$arg_max" -ge 4 2>/dev/null; then
+        printf '%s\n' "$((arg_max / 4 * 3))"
+      else
+        # Libtool's BSD fallback with its safety margin.
+        printf '%s\n' 49152
+      fi
+    )
+  ])
+])
 LT_INIT
 
 # Test presence of pkg-config
