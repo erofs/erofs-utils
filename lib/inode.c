@@ -2372,6 +2372,12 @@ int erofs_importer_load_tree(struct erofs_importer *im, bool rebuild,
 		erofs_err("Metadata-compressed filesystems don't implement incremental builds for now");
 		return -EOPNOTSUPP;
 	}
+	if (__erofs_unlikely(incremental && im->sbi->packedinode &&
+			     erofs_sb_has_fragments(im->sbi) &&
+			     im->sbi->packed_nid > 0)) {
+		erofs_err("Incremental builds with an existing packed inode are not supported for now");
+		return -EOPNOTSUPP;
+	}
 
 	return erofs_mkfs_build_tree(&((struct erofs_mkfs_btctx) {
 		.im = im,
