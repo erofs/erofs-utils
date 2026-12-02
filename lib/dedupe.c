@@ -21,7 +21,7 @@ uintptr_t erofs_memcmp2(const u8 *s1, const u8 *s2, uintptr_t sz)
 			((uintptr_t)s2 & (sizeof(uintptr_t) - 1))) {
 		while ((uintptr_t)s1 & (sizeof(uintptr_t) - 1)) {
 			if (*s1 != *s2)
-				break;
+				return n - sz;
 			++s1;
 			++s2;
 			--sz;
