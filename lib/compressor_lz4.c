@@ -32,8 +32,13 @@ static int compressor_lz4_exit(struct erofs_compress *c)
 
 static int compressor_lz4_init(struct erofs_compress *c)
 {
-	c->sbi->lz4.max_distance = max_t(u16, c->sbi->lz4.max_distance,
-					 LZ4_DISTANCE_MAX);
+	/*
+	 * Only write it when it grows: compression workers run this too, on
+	 * their own threads, after the main thread's compressors have set
+	 * the value, and must only read it.
+	 */
+	if (c->sbi->lz4.max_distance < LZ4_DISTANCE_MAX)
+		c->sbi->lz4.max_distance = LZ4_DISTANCE_MAX;
 	return 0;
 }
 
