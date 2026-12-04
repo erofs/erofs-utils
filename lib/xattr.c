@@ -981,6 +981,8 @@ int erofs_xattr_flush_name_prefixes(struct erofs_importer *im, bool plain)
 		bh = erofs_balloc(bmgr, XATTR, 0, 0);
 		if (IS_ERR(bh))
 			return PTR_ERR(bh);
+		/* the prefixes are written below: a flush only drops it */
+		bh->op = &erofs_drop_directly_bhops;
 		(void)erofs_mapbh(bmgr, bh->block);
 		offset = erofs_btell(bh, false);
 	}
@@ -1019,11 +1021,9 @@ int erofs_xattr_flush_name_prefixes(struct erofs_importer *im, bool plain)
 	}
 
 	if (bh) {
-		bh->op = &erofs_drop_directly_bhops;
 		err = erofs_bh_balloon(bh, offset - start);
 		if (err < 0)
 			return err;
-		bh->op = &erofs_drop_directly_bhops;
 		erofs_bdrop(bh, false);
 	} else {
 		DBG_BUGON(bmgr);
