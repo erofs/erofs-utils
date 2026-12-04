@@ -601,8 +601,11 @@ int erofs_write_file_from_buffer(struct erofs_inode *inode, char *buf)
 	if (ret)
 		return ret;
 
-	if (nblocks)
-		erofs_blk_write(sbi, buf, inode->u.i_blkaddr, nblocks);
+	if (nblocks) {
+		ret = erofs_blk_write(sbi, buf, inode->u.i_blkaddr, nblocks);
+		if (ret)
+			return ret;
+	}
 	inode->idata_size = inode->i_size % erofs_blksiz(sbi);
 	if (inode->idata_size) {
 		inode->idata = malloc(inode->idata_size);
@@ -1113,8 +1116,10 @@ noinline:
 
 		/* allocate inline buffer */
 		ibh = erofs_battach(bh, META, inode->idata_size);
-		if (IS_ERR(ibh))
+		if (IS_ERR(ibh)) {
+			erofs_bdrop(bh, true);	/* its op is not set yet */
 			return PTR_ERR(ibh);
+		}
 
 		ibh->op = &erofs_skip_write_bhops;
 		inode->bh_inline = ibh;
@@ -1721,12 +1726,12 @@ static int erofs_mkfs_jobfn(const struct erofs_mkfs_btctx *ctx,
 
 	if (item->type == EROFS_MKFS_JOB_DIR_BH) {
 		ret = erofs_write_dir_file(ctx->im, inode);
-		if (ret)
-			return ret;
-		erofs_write_tail_end(ctx->im, inode);
-		inode->bh->op = &erofs_write_inode_bhops;
+		if (!ret)
+			ret = erofs_write_tail_end(ctx->im, inode);
+		if (!ret)
+			inode->bh->op = &erofs_write_inode_bhops;
 		erofs_iput(inode);
-		return 0;
+		return ret;
 	}
 	return -EINVAL;
 }
@@ -2493,9 +2498,14 @@ struct erofs_inode *erofs_mkfs_build_special_from_fd(struct erofs_importer *im,
 	if (ret)
 		return ERR_PTR(ret);
 out:
-	erofs_prepare_inode_buffer(im, inode);
-	erofs_write_tail_end(im, inode);
-	return inode;
+	ret = erofs_prepare_inode_buffer(im, inode);
+	if (!ret)
+		ret = erofs_write_tail_end(im, inode);
+	if (!ret)
+		return inode;
+	/* buffer heads using the inode hold their own references */
+	erofs_iput(inode);
+	return ERR_PTR(ret);
 }
 
 int erofs_fixup_root_inode(struct erofs_inode *root)

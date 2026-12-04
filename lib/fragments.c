@@ -397,6 +397,8 @@ int erofs_flush_packed_inode(struct erofs_importer *im)
 	erofs_update_progressinfo("Processing packed data ...");
 	inode = erofs_mkfs_build_special_from_fd(im, epi->fd,
 						 EROFS_PACKED_INODE);
+	if (IS_ERR(inode))
+		return PTR_ERR(inode);
 	sbi->packed_nid = erofs_lookupnid(inode);
 	erofs_iput(inode);
 	return 0;

@@ -99,6 +99,7 @@ int erofs_metabox_iflush(struct erofs_importer *im)
 	struct erofs_sb_info *sbi = im->sbi;
 	struct erofs_metamgr *mxgr = sbi->mxgr;
 	struct erofs_inode *inode;
+	off_t size;
 	int err;
 
 	if (!mxgr || !erofs_sb_has_metabox(sbi))
@@ -108,10 +109,13 @@ int erofs_metabox_iflush(struct erofs_importer *im)
 	if (err)
 		return err;
 
-	if (erofs_io_lseek(&mxgr->vf, 0, SEEK_END) <= 0)
-		return 0;
+	size = erofs_io_lseek(&mxgr->vf, 0, SEEK_END);
+	if (size <= 0)
+		return size;	/* an error, or an empty metabox */
 	inode = erofs_mkfs_build_special_from_fd(im, mxgr->vf.fd,
 						 EROFS_METABOX_INODE);
+	if (IS_ERR(inode))
+		return PTR_ERR(inode);
 	sbi->metabox_nid = erofs_lookupnid(inode);
 	erofs_iput(inode);
 	return 0;
