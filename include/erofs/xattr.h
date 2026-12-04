@@ -26,6 +26,7 @@ struct erofs_importer;
 enum erofs_ovl_xattr {
 	EROFS_OVL_XATTR_OPAQUE,
 	EROFS_OVL_XATTR_ORIGIN,
+	EROFS_OVL_XATTR_IMPURE,
 };
 
 ssize_t erofs_sys_lsetxattr(const char *path, const char *name,

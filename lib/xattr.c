@@ -69,6 +69,9 @@
 #ifndef OVL_XATTR_ORIGIN_POSTFIX
 #define OVL_XATTR_ORIGIN_POSTFIX "origin"
 #endif
+#ifndef OVL_XATTR_IMPURE_POSTFIX
+#define OVL_XATTR_IMPURE_POSTFIX "impure"
+#endif
 #ifndef OVL_XATTR_TRUSTED_PREFIX
 #define OVL_XATTR_TRUSTED_PREFIX XATTR_TRUSTED_PREFIX OVL_XATTR_NAMESPACE
 #endif
@@ -77,6 +80,9 @@
 #endif
 #ifndef OVL_XATTR_ORIGIN
 #define OVL_XATTR_ORIGIN OVL_XATTR_TRUSTED_PREFIX OVL_XATTR_ORIGIN_POSTFIX
+#endif
+#ifndef OVL_XATTR_IMPURE
+#define OVL_XATTR_IMPURE OVL_XATTR_TRUSTED_PREFIX OVL_XATTR_IMPURE_POSTFIX
 #endif
 
 static ssize_t erofs_sys_llistxattr(const char *path, char *list, size_t size)
@@ -617,6 +623,7 @@ void erofs_inode_clear_digest(struct erofs_inode *inode)
 static const char * const erofs_ovl_xattr_names[] = {
 	[EROFS_OVL_XATTR_OPAQUE] = OVL_XATTR_OPAQUE,
 	[EROFS_OVL_XATTR_ORIGIN] = OVL_XATTR_ORIGIN,
+	[EROFS_OVL_XATTR_IMPURE] = OVL_XATTR_IMPURE,
 };
 
 bool erofs_is_ovl_xattr(const char *name, enum erofs_ovl_xattr type)
@@ -627,22 +634,28 @@ bool erofs_is_ovl_xattr(const char *name, enum erofs_ovl_xattr type)
 int erofs_set_ovl_xattr(struct erofs_inode *inode, enum erofs_ovl_xattr type,
 			const void *value, size_t size)
 {
-	bool *flag = type == EROFS_OVL_XATTR_OPAQUE ?
-			&inode->opaque : &inode->origin;
+	bool *flag = NULL;
 
-	if (*flag)
-		return 0;
-	*flag = true;
+	if (type == EROFS_OVL_XATTR_OPAQUE)
+		flag = &inode->opaque;
+	else if (type == EROFS_OVL_XATTR_ORIGIN)
+		flag = &inode->origin;
+	if (flag) {
+		if (*flag)
+			return 0;
+		*flag = true;
+	}
 	return erofs_vfs_setxattr(inode, erofs_ovl_xattr_names[type], value, size);
 }
 
 void erofs_clear_ovl_xattr(struct erofs_inode *inode, enum erofs_ovl_xattr type)
 {
-	bool *flag = type == EROFS_OVL_XATTR_OPAQUE ?
-			&inode->opaque : &inode->origin;
-
 	erofs_removexattr(inode, erofs_ovl_xattr_names[type]);
-	*flag = false;
+
+	if (type == EROFS_OVL_XATTR_OPAQUE)
+		inode->opaque = false;
+	else if (type == EROFS_OVL_XATTR_ORIGIN)
+		inode->origin = false;
 }
 
 bool erofs_has_ovl_xattr(struct erofs_inode *inode, enum erofs_ovl_xattr type)

@@ -2156,6 +2156,7 @@ static int erofs_mkfs_handle_inode(const struct erofs_mkfs_btctx *ctx,
 	if (params->ovlfs_strip) {
 		erofs_clear_ovl_xattr(inode, EROFS_OVL_XATTR_OPAQUE);
 		erofs_clear_ovl_xattr(inode, EROFS_OVL_XATTR_ORIGIN);
+		erofs_clear_ovl_xattr(inode, EROFS_OVL_XATTR_IMPURE);
 	} else if (inode->whiteouts) {
 		ret = erofs_set_ovl_xattr(inode, EROFS_OVL_XATTR_ORIGIN, NULL, 0);
 		if (ret)
