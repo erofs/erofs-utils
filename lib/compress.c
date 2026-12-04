@@ -1461,18 +1461,24 @@ int z_erofs_compress_segment(struct z_erofs_compress_sctx *ctx,
 	return 0;
 }
 
+static void z_erofs_free_extents(struct list_head *extents)
+{
+	struct z_erofs_extent_item *ei, *n;
+
+	list_for_each_entry_safe(ei, n, extents, list) {
+		list_del(&ei->list);
+		free(ei);
+	}
+}
+
 void z_erofs_free_metadata(struct erofs_inode *inode)
 {
 	struct z_erofs_metadata_ctx *mctx = inode->compressmeta;
-	struct z_erofs_extent_item *ei, *n;
 
 	if (!mctx)
 		return;
 
-	list_for_each_entry_safe(ei, n, &mctx->extents, list) {
-		list_del(&ei->list);
-		free(ei);
-	}
+	z_erofs_free_extents(&mctx->extents);
 	free(mctx);
 	inode->compressmeta = NULL;
 }
@@ -1546,6 +1552,7 @@ err_free_meta:
 	z_erofs_free_metadata(inode);
 	inode->extent_isize = 0;
 err_free_idata:
+	z_erofs_free_extents(&ictx->extents);
 	erofs_bdrop(bh, true);	/* revoke buffer */
 	if (inode->idata) {
 		free(inode->idata);
@@ -2549,7 +2556,7 @@ int z_erofs_rebuild_load_metadata(struct erofs_rebuild_params *params,
 		.buf = __EROFS_BUF_INITIALIZER,
 		.m_la = 0,
 	};
-	struct z_erofs_extent_item *ei, *n;
+	struct z_erofs_extent_item *ei;
 	erofs_off_t pend = EROFS_NULL_ADDR;
 	bool consecutive = true;
 	LIST_HEAD(extents);
@@ -2665,9 +2672,6 @@ err_free_ei:
 err_out:
 	free(inode->idata);
 	inode->idata = NULL;
-	list_for_each_entry_safe(ei, n, &extents, list) {
-		list_del(&ei->list);
-		free(ei);
-	}
+	z_erofs_free_extents(&extents);
 	return err;
 }
