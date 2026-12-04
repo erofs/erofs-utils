@@ -225,21 +225,23 @@ int erofs_sha256_done(struct sha256_state *md, unsigned char *out)
 }
 #endif
 
-void erofs_sha256(const unsigned char *in, unsigned long in_size,
-		  unsigned char out[32])
+int erofs_sha256(const unsigned char *in, unsigned long in_size,
+		 unsigned char out[32])
 {
 #ifdef __USE_OPENSSL_SHA256
 	unsigned int mdsize;
-	int ret = EVP_Digest(in, in_size, out, &mdsize, EVP_sha256(), NULL);
 
-	DBG_BUGON(ret != 1);
+	if (EVP_Digest(in, in_size, out, &mdsize, EVP_sha256(), NULL) != 1)
+		return -1;
 #else
 	struct sha256_state md;
 
 	erofs_sha256_init(&md);
-	erofs_sha256_process(&md, in, in_size);
-	erofs_sha256_done(&md, out);
+	if (erofs_sha256_process(&md, in, in_size) ||
+	    erofs_sha256_done(&md, out))
+		return -1;
 #endif
+	return 0;
 }
 
 #ifdef UNITTEST

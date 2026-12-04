@@ -127,8 +127,9 @@ int z_erofs_dedupe_match(struct z_erofs_dedupe_ctx *ctx)
 		if (&e->list == p)
 			continue;
 
-		erofs_sha256(cur, window_size, sha256);
-		if (memcmp(sha256, e->prefix_sha256, sizeof(sha256)))
+		/* a digest that cannot be computed matches nothing */
+		if (erofs_sha256(cur, window_size, sha256) ||
+		    memcmp(sha256, e->prefix_sha256, sizeof(sha256)))
 			continue;
 
 		extra = min_t(unsigned int, ctx->end - cur - window_size,
@@ -177,7 +178,11 @@ int z_erofs_dedupe_insert(struct z_erofs_inmem_extent *e,
 	}
 
 	di->original_length = e->length;
-	erofs_sha256(original_data, window_size, di->prefix_sha256);
+	/* without its digest, the extent is not recorded for dedupe */
+	if (erofs_sha256(original_data, window_size, di->prefix_sha256)) {
+		free(di);
+		return 0;
+	}
 	memcpy(di->extra_data, original_data + window_size,
 	       e->length - window_size);
 	di->pstart = e->pstart;

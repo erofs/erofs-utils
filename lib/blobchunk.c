@@ -95,7 +95,8 @@ static struct erofs_chunkitem *erofs_get_chunk(struct erofs_sb_info *sbi,
 	u8 sha256[32];
 	int ret;
 
-	erofs_sha256(buf, size, sha256);
+	if (erofs_sha256(buf, size, sha256))
+		return ERR_PTR(-EIO);
 	hash = memhash(sha256, sizeof(sha256));
 	head = &chunkmgr->chunks[hash & (EROFS_CHUNK_NR_BUCKETS - 1)];
 	if (cfg.c_dedupe != EROFS_DEDUPE_FORCE_OFF) {
@@ -714,8 +715,10 @@ static int erofs_insert_zerochunk(struct erofs_chunkmgr *cmgr,
 	if (!zeros)
 		return -ENOMEM;
 
-	erofs_sha256(zeros, chunksize, sha256);
+	ret = erofs_sha256(zeros, chunksize, sha256);
 	free(zeros);
+	if (ret)
+		return -EIO;
 	hash = memhash(sha256, sizeof(sha256));
 	chunk = malloc(sizeof(*chunk));
 	if (!chunk)

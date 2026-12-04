@@ -23,7 +23,7 @@ int erofs_sha256_process(struct sha256_state *md,
 		const unsigned char *in, unsigned long inlen);
 int erofs_sha256_done(struct sha256_state *md, unsigned char *out);
 
-void erofs_sha256(const unsigned char *in, unsigned long in_size,
-		  unsigned char out[32]);
+int erofs_sha256(const unsigned char *in, unsigned long in_size,
+		 unsigned char out[32]);
 
 #endif
