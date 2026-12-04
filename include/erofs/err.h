@@ -21,13 +21,33 @@ extern "C"
 #define ENODATA ENOATTR
 #endif
 
-static inline const char *erofs_strerror(int err)
-{
-	static char msg[256];
+#define EROFS_STRERROR_BUFSZ	256
 
-	sprintf(msg, "[Error %d] %s", -err, strerror(-err));
+static inline const char *__erofs_strerror(int err, char *msg, size_t size)
+{
+	snprintf(msg, size, "[Error %d] %s", -err, strerror(-err));
 	return msg;
 }
+
+/*
+ * The text of the error @err (a negative errno), formatted into a buffer of
+ * the caller's, so that threads may call it at the same time.  In C, the
+ * buffer is a compound literal lasting until the end of the enclosing
+ * block; in C++, it is a temporary lasting until the end of the full
+ * expression.  Use it only as an argument of the call that prints it:
+ * never keep the result.
+ */
+#ifdef __cplusplus
+struct erofs_strerror_buf {
+	char msg[EROFS_STRERROR_BUFSZ];
+};
+
+#define erofs_strerror(err)	__erofs_strerror(err,			\
+		erofs_strerror_buf().msg, EROFS_STRERROR_BUFSZ)
+#else
+#define erofs_strerror(err)	__erofs_strerror(err,			\
+		(char [EROFS_STRERROR_BUFSZ]){ 0 }, EROFS_STRERROR_BUFSZ)
+#endif
 
 #define MAX_ERRNO (4095)
 #define IS_ERR_VALUE(x)                                                        \
