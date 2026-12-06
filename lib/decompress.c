@@ -541,8 +541,11 @@ int z_erofs_decompress(struct z_erofs_decompress_req *rq)
 		if (rq->decodedlength < rq->decodedskip)
 			return -EFSCORRUPTED;
 
-		/* XXX: should support inputsize >= erofs_blksiz(sbi) later */
-		if (rq->inputsize > erofs_blksiz(sbi))
+		/*
+		 * XXX: should support inputsize >= erofs_blksiz(sbi) later.
+		 * Interlaced data wraps around within a whole block.
+		 */
+		if (rq->inputsize != erofs_blksiz(sbi))
 			return -EFSCORRUPTED;
 
 		count = rq->decodedlength - rq->decodedskip;
