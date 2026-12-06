@@ -76,7 +76,7 @@ static int libdeflate_compress_destsize(const struct erofs_compress *c,
 			 * Estimate needed input prefix size based on current
 			 * compression ratio.
 			 */
-			m = (dstsize * m) / csize;
+			m = min_t(u64, (u64)dstsize * m / csize, r - 1);
 		} else {
 			/* Doesn't fit */
 			r = m;
