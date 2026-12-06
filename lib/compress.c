@@ -651,7 +651,12 @@ retry_aligned:
 
 	/* check if there is enough gain to keep the compressed data */
 	if (ret < 0 || ret * h->compress_threshold / 100 >= e->length) {
-		if (may_inline && len < blksz) {
+		/*
+		 * Inline data is never interlaced, so the uncompressed tail
+		 * of an inode with interlaced pclusters goes to a block.
+		 */
+		if (may_inline && len < blksz &&
+		    !(inode->z_advise & Z_EROFS_ADVISE_INTERLACED_PCLUSTER)) {
 			ret = z_erofs_fill_inline_data(inode,
 					ctx->queue + ctx->head, len, true);
 			if (ret < 0)
