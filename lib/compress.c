@@ -2481,6 +2481,11 @@ int z_erofs_compress_init(struct erofs_importer *im)
 	return 0;
 }
 
+bool z_erofs_has_compressors(struct erofs_sb_info *sbi)
+{
+	return sbi->zmgr && sbi->zmgr->ccfg[0].enable;
+}
+
 int z_erofs_compress_exit(struct erofs_sb_info *sbi)
 {
 	int i, ret;

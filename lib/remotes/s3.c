@@ -20,6 +20,7 @@
 #include "erofs/diskbuf.h"
 #include "erofs/importer.h"
 #include "../liberofs_cache.h"
+#include "../liberofs_compress.h"
 #include "liberofs_rebuild.h"
 #include "liberofs_s3.h"
 #include "liberofs_base64.h"
@@ -1071,7 +1072,7 @@ static int s3erofs_remote_getobject(struct erofs_importer *im,
 		return -EIO;
 
 	resp.pos = 0;
-	if (!sbi->available_compr_algs && im->params->no_datainline) {
+	if (!z_erofs_has_compressors(sbi) && im->params->no_datainline) {
 		unsigned int device_id = im->params->ddev_id_def;
 
 		inode->datalayout = EROFS_INODE_FLAT_PLAIN;

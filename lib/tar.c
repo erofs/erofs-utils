@@ -19,6 +19,7 @@
 #include "liberofs_base64.h"
 #include "liberofs_cache.h"
 #include "liberofs_chunk.h"
+#include "liberofs_compress.h"
 #include "liberofs_gzran.h"
 #include "liberofs_rebuild.h"
 #include "liberofs_sha256.h"
@@ -1220,7 +1221,7 @@ new_inode:
 								 inode->i_size))
 					ret = -EIO;
 			} else if (tar->try_no_reorder &&
-				   !sbi->available_compr_algs &&
+				   !z_erofs_has_compressors(sbi) &&
 				   params->no_datainline) {
 				ret = tarerofs_write_uncompressed_file(inode, tar);
 			} else {

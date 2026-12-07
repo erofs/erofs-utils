@@ -30,6 +30,7 @@ int erofs_write_compress_dir(struct erofs_inode *inode, struct erofs_vfile *vf);
 
 int z_erofs_compress_init(struct erofs_importer *im);
 int z_erofs_compress_exit(struct erofs_sb_info *sbi);
+bool z_erofs_has_compressors(struct erofs_sb_info *sbi);
 
 int z_erofs_mt_global_exit(void);
 
