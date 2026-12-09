@@ -638,6 +638,8 @@ static int erofs_write_unencoded_data(struct erofs_inode *inode,
 	int ret;
 
 	if (!noseek && erofs_sb_has_48bit(sbi)) {
+		off_t off;
+
 		if (erofs_io_lseek(vf, fpos, SEEK_DATA) == -ENXIO) {
 			ret = erofs_allocate_inode_bh_data(inode, 0, 0);
 			if (ret)
@@ -645,10 +647,10 @@ static int erofs_write_unencoded_data(struct erofs_inode *inode,
 			inode->datalayout = EROFS_INODE_FLAT_PLAIN;
 			return 0;
 		}
-		ret = erofs_io_lseek(vf, fpos, SEEK_SET);
-		if (ret < 0)
-			return ret;
-		if (ret != fpos)
+		off = erofs_io_lseek(vf, fpos, SEEK_SET);
+		if (off < 0)
+			return off;
+		if (off != (off_t)fpos)
 			return -EIO;
 	}
 
