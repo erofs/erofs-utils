@@ -804,6 +804,10 @@ static inline unsigned int erofs_next_xattr_align(unsigned int pos,
 			item->len[0] + item->len[1] - item->prefix_len);
 }
 
+/* the largest xattr ibody that the 16 bits of i_xattr_icount can describe */
+#define EROFS_XATTR_IBODY_MAX	(sizeof(struct erofs_xattr_ibody_header) + \
+				 sizeof(struct erofs_xattr_entry) * (UINT16_MAX - 1))
+
 int erofs_prepare_xattr_ibody(struct erofs_inode *inode, bool noroom)
 {
 	unsigned int target_xattr_isize = inode->xattr_isize;
@@ -840,6 +844,11 @@ out:
 	if (noroom && target_xattr_isize && ret > target_xattr_isize) {
 		erofs_err("no enough space to keep xattrs @ nid %llu",
 			  inode->nid | 0ULL);
+		return -ENOSPC;
+	}
+	if (ret > EROFS_XATTR_IBODY_MAX) {
+		erofs_err("xattrs of %s take %d bytes, more than an inode can hold (%zu)",
+			  inode->i_srcpath, ret, EROFS_XATTR_IBODY_MAX);
 		return -ENOSPC;
 	}
 	inode->xattr_isize = ret;
