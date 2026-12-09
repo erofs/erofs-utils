@@ -16,9 +16,9 @@ static inline unsigned int inlinexattr_header_size(struct erofs_inode *vi)
 }
 
 #define EROFS_INODE_XATTR_ICOUNT(_size)	({\
-	u32 __size = le16_to_cpu(_size); \
-	((__size) == 0) ? 0 : \
-	(_size - sizeof(struct erofs_xattr_ibody_header)) / \
+	u32 __size = (_size); \
+	(__size == 0) ? 0 : \
+	(__size - sizeof(struct erofs_xattr_ibody_header)) / \
 	sizeof(struct erofs_xattr_entry) + 1; })
 
 struct erofs_importer;
