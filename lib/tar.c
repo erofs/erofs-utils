@@ -52,8 +52,105 @@ struct tar_header {
 struct erofs_iostream_liblzma {
 	u8 inbuf[32768];
 	lzma_stream strm;
-	int fd;
+	struct erofs_vfile vf;
+	int magic;	/* the first byte of the input: its format (-1: none) */
+	bool inend;	/* the input hit EOF: LZMA_FINISH from now on */
+	bool streamend;	/* a stream ended: another one may follow */
 };
+
+/* report why liblzma failed, as xz(1) words it: -ENOMEM or -EIO */
+static int erofs_iostream_lzma_error(lzma_ret ret)
+{
+	static const char *const why[] = {
+		[LZMA_MEM_ERROR] = "cannot allocate memory",
+		[LZMA_MEMLIMIT_ERROR] = "memory usage limit reached",
+		[LZMA_FORMAT_ERROR] = "file format not recognized",
+		[LZMA_OPTIONS_ERROR] = "unsupported options",
+		[LZMA_DATA_ERROR] = "compressed data is corrupt",
+		[LZMA_BUF_ERROR] = "unexpected end of input",
+	};
+
+	erofs_err("failed to decompress xz input: %s (lzma_ret %d)",
+		  (unsigned int)ret < ARRAY_SIZE(why) && why[ret] ?
+		  why[ret] : "internal error (bug)", ret);
+	return ret == LZMA_MEM_ERROR || ret == LZMA_MEMLIMIT_ERROR ?
+		-ENOMEM : -EIO;
+}
+
+/*
+ * Read more compressed input if lzma_code() has used it up: 0 or -errno.
+ * Short reads (pipes) are not the end of the input: only a read of 0 is,
+ * and LZMA_FINISH must then be passed on every later call (liblzma fails
+ * with LZMA_PROG_ERROR if the action goes back to LZMA_RUN).
+ */
+static int erofs_iostream_lzma_input(struct erofs_iostream_liblzma *lzma)
+{
+	ssize_t ret;
+
+	if (lzma->strm.avail_in || lzma->inend)
+		return 0;
+	ret = erofs_io_read_atleast(&lzma->vf, lzma->inbuf, 1,
+				    sizeof(lzma->inbuf));
+	if (ret < 0)
+		return ret;
+	lzma->strm.next_in = lzma->inbuf;
+	lzma->strm.avail_in = ret;
+	lzma->inend = !ret;
+	if (lzma->magic < 0 && ret)
+		lzma->magic = lzma->inbuf[0];
+	return 0;
+}
+
+/*
+ * Start decoding a stream, for each stream of the input.  Without
+ * LZMA_CONCATENATED, lzma_code() returns LZMA_STREAM_END at the end of
+ * every stream, rather than going on into what follows it.
+ */
+static int erofs_iostream_lzma_init(struct erofs_iostream_liblzma *lzma)
+{
+	lzma_ret ret = lzma_auto_decoder(&lzma->strm, UINT64_MAX, 0);
+
+	return ret == LZMA_OK ? 0 : erofs_iostream_lzma_error(ret);
+}
+
+/*
+ * After a stream, when more data is needed: the input may end, or go on
+ * with a stream of the format it started with, as LZMA_CONCATENATED reads
+ * it: .xz after stream padding (null bytes, a multiple of four), .lz with
+ * no padding; .lzma holds one stream.  1 if a stream follows, 0 at the end
+ * of the input, or -errno.
+ */
+static int erofs_iostream_lzma_next(struct erofs_iostream_liblzma *lzma)
+{
+	unsigned int pad = 0;
+	int err;
+
+	for (;;) {
+		err = erofs_iostream_lzma_input(lzma);
+		if (err)
+			return err;
+		if (!lzma->strm.avail_in || *lzma->strm.next_in ||
+		    lzma->magic != 0xfd)
+			break;
+		++lzma->strm.next_in;
+		--lzma->strm.avail_in;
+		++pad;
+	}
+	if (pad & 3) {
+		erofs_err("invalid xz stream padding");
+		return -EIO;
+	}
+	if (!lzma->strm.avail_in)
+		return 0;
+	/* as lzma_auto_decoder() does, tell .xz by 0xfd and .lz by 'L' */
+	if (*lzma->strm.next_in != lzma->magic ||
+	    (lzma->magic != 0xfd && lzma->magic != 'L')) {
+		erofs_err("unexpected data after an xz stream");
+		return -EIO;
+	}
+	err = erofs_iostream_lzma_init(lzma);
+	return err ?: 1;
+}
 #endif
 
 void erofs_iostream_close(struct erofs_iostream *ios)
@@ -67,7 +164,7 @@ void erofs_iostream_close(struct erofs_iostream *ios)
 	} else if (ios->decoder == EROFS_IOS_DECODER_LIBLZMA) {
 #if defined(HAVE_LIBLZMA)
 		lzma_end(&ios->lzma->strm);
-		close(ios->lzma->fd);
+		erofs_io_close(&ios->lzma->vf);
 		free(ios->lzma);
 #endif
 		return;
@@ -98,17 +195,19 @@ int erofs_iostream_open(struct erofs_iostream *ios, int fd, int decoder)
 #endif
 	} else if (decoder == EROFS_IOS_DECODER_LIBLZMA) {
 #ifdef HAVE_LIBLZMA
-		lzma_ret ret;
+		int ret;
 
-		ios->lzma = malloc(sizeof(*ios->lzma));
+		ios->lzma = calloc(1, sizeof(*ios->lzma));
 		if (!ios->lzma)
 			return -ENOMEM;
-		ios->lzma->fd = fd;
+		ios->lzma->vf = (struct erofs_vfile){ .fd = fd };
+		ios->lzma->magic = -1;
 		ios->lzma->strm = (lzma_stream)LZMA_STREAM_INIT;
-		ret = lzma_auto_decoder(&ios->lzma->strm,
-					UINT64_MAX, LZMA_CONCATENATED);
-		if (ret != LZMA_OK)
-			return -EFAULT;
+		ret = erofs_iostream_lzma_init(ios->lzma);
+		if (ret) {
+			free(ios->lzma);
+			return ret;
+		}
 		ios->sz = fsz = 0;
 		ios->bufsize = 32768;
 #else
@@ -194,28 +293,40 @@ int erofs_iostream_read(struct erofs_iostream *ios, void **buf, u64 bytes)
 		} else if (ios->decoder == EROFS_IOS_DECODER_LIBLZMA) {
 #ifdef HAVE_LIBLZMA
 			struct erofs_iostream_liblzma *lzma = ios->lzma;
-			lzma_action action = LZMA_RUN;
+			bool more = false;
 			lzma_ret ret2;
 
-			if (!lzma->strm.avail_in) {
-				lzma->strm.next_in = lzma->inbuf;
-				ret = read(lzma->fd, lzma->inbuf,
-					   sizeof(lzma->inbuf));
-				if (ret < 0)
-					return -errno;
-				lzma->strm.avail_in = ret;
-				if (ret < sizeof(lzma->inbuf))
-					action = LZMA_FINISH;
-			}
 			lzma->strm.next_out = (u8 *)ios->buffer + rabytes;
 			lzma->strm.avail_out = ios->bufsize - rabytes;
-
-			ret2 = lzma_code(&lzma->strm, action);
-			if (ret2 != LZMA_OK) {
+			/*
+			 * decode until the buffer holds @bytes (or is full) or
+			 * the input ends; one call may give less, and input is
+			 * read only once lzma_code() has used up what it has
+			 */
+			while (lzma->strm.avail_out &&
+			       ios->bufsize - lzma->strm.avail_out < bytes) {
+				if (more) {
+					ret = erofs_iostream_lzma_input(lzma);
+					if (ret)
+						return ret;
+				}
+				if (lzma->streamend) {
+					ret = erofs_iostream_lzma_next(lzma);
+					if (ret < 0)
+						return ret;
+					if (!ret) {
+						ios->feof = true;
+						break;
+					}
+					lzma->streamend = false;
+				}
+				ret2 = lzma_code(&lzma->strm, lzma->inend ?
+						 LZMA_FINISH : LZMA_RUN);
 				if (ret2 == LZMA_STREAM_END)
-					ios->feof = true;
-				else
-					return -EIO;
+					lzma->streamend = true;
+				else if (ret2 != LZMA_OK)
+					return erofs_iostream_lzma_error(ret2);
+				more = ret2 == LZMA_OK;
 			}
 			ret = ios->bufsize - rabytes - lzma->strm.avail_out;
 			ios->tail += ret;
