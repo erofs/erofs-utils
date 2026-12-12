@@ -42,6 +42,12 @@ struct erofs_iostream {
 	};
 	u64 sz;
 	char *buffer;
+	/*
+	 * buffer[head, tail) is what was read ahead of the parser.  feof: no
+	 * more is read into it, because the input ended, or because the
+	 * archive did, and erofs_iostream_finish() decoded the rest of the
+	 * compressed stream it ends in and dropped it (head == tail).
+	 */
 	unsigned int head, tail, bufsize;
 	int decoder, dumpfd;
 	bool feof;

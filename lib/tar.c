@@ -56,6 +56,7 @@ struct erofs_iostream_liblzma {
 	int magic;	/* the first byte of the input: its format (-1: none) */
 	bool inend;	/* the input hit EOF: LZMA_FINISH from now on */
 	bool streamend;	/* a stream ended: another one may follow */
+	bool last;	/* the archive ended: read no stream after this one */
 };
 
 /* report why liblzma failed, as xz(1) words it: -ENOMEM or -EIO */
@@ -311,7 +312,8 @@ int erofs_iostream_read(struct erofs_iostream *ios, void **buf, u64 bytes)
 						return ret;
 				}
 				if (lzma->streamend) {
-					ret = erofs_iostream_lzma_next(lzma);
+					ret = lzma->last ? 0 :
+						erofs_iostream_lzma_next(lzma);
 					if (ret < 0)
 						return ret;
 					if (!ret) {
@@ -418,6 +420,35 @@ int erofs_iostream_lskip(struct erofs_iostream *ios, u64 sz)
 	} while (!(ios->feof || !ret || !sz));
 
 	return sz ? -EIO : 0;
+}
+
+/*
+ * At the end of the archive, decode the rest of the compressed stream that
+ * it ends in, so that the stream's integrity check covers all that was
+ * imported (and a dump file gets the rest of it), but read nothing after
+ * that stream: the writer of a pipe may keep it open.  No more bytes come
+ * after this (feof), however often it is called: 0 or -errno.
+ */
+static int erofs_iostream_finish(struct erofs_iostream *ios)
+{
+	void *buf;
+	int ret;
+
+	if (ios->decoder == EROFS_IOS_DECODER_LIBLZMA) {
+#ifdef HAVE_LIBLZMA
+		ios->lzma->last = true;
+#endif
+	} else {
+		ios->feof = true;	/* no integrity check to verify */
+	}
+	while (!ios->feof) {
+		ios->head = ios->tail;	/* the archive needs none of it */
+		ret = erofs_iostream_read(ios, &buf, ios->bufsize);
+		if (ret < 0)
+			return ret;
+	}
+	ios->head = ios->tail;
+	return 0;
 }
 
 static long long tarerofs_otoi(const char *ptr, int len)
@@ -988,7 +1019,7 @@ restart:
 		if (*th->name == '\0') {
 out_eot:
 			if (e) {	/* end of tar 2 empty blocks */
-				ret = 1;
+				ret = erofs_iostream_finish(&tar->ios) ?: 1;
 				goto out;
 			}
 			e = true;	/* empty jump to next block */
