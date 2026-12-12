@@ -494,8 +494,13 @@ int tarerofs_parse_pax_header(struct erofs_iostream *ios,
 	p = buf;
 
 	ret = erofs_iostream_bread(ios, buf, size);
-	if (ret != size)
+	if (ret != size) {
+		if (ret >= 0) {
+			erofs_err("unexpected end of file in a pax header");
+			ret = -EIO;
+		}
 		goto out;
+	}
 	buf[size] = '\0';
 
 	while (p < buf + size) {
