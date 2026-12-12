@@ -269,6 +269,7 @@ int erofs_iostream_bread(struct erofs_iostream *ios, void *buf, u64 bytes)
 	return bytes - rem;
 }
 
+/* skip @sz bytes: 0, -EIO if the stream ends first, or another -errno */
 int erofs_iostream_lskip(struct erofs_iostream *ios, u64 sz)
 {
 	unsigned int rabytes = ios->tail - ios->head;
@@ -283,14 +284,14 @@ int erofs_iostream_lskip(struct erofs_iostream *ios, u64 sz)
 	sz -= rabytes;
 	ios->head = ios->tail = 0;
 	if (ios->feof)
-		return sz;
+		return -EIO;
 
 	if (ios->sz && __erofs_likely(ios->dumpfd < 0)) {
-		s64 cur = erofs_io_lseek(&ios->vf, sz, SEEK_CUR);
+		off_t cur = erofs_io_lseek(&ios->vf, sz, SEEK_CUR);
 
-		if (cur > ios->sz)
-			return cur - ios->sz;
-		return 0;
+		if (cur < 0)
+			return cur;
+		return (u64)cur > ios->sz ? -EIO : 0;
 	}
 
 	do {
@@ -300,7 +301,7 @@ int erofs_iostream_lskip(struct erofs_iostream *ios, u64 sz)
 		sz -= ret;
 	} while (!(ios->feof || !ret || !sz));
 
-	return sz;
+	return sz ? -EIO : 0;
 }
 
 static long long tarerofs_otoi(const char *ptr, int len)
@@ -812,10 +813,9 @@ int tarerofs_parse_tar(struct erofs_importer *im, struct erofs_tarfile *tar)
 restart:
 	rem = tar->offset & 511;
 	if (rem) {
-		if (erofs_iostream_lskip(&tar->ios, 512 - rem)) {
-			ret = -EIO;
+		ret = erofs_iostream_lskip(&tar->ios, 512 - rem);
+		if (ret)
 			goto out;
-		}
 		tar->offset += 512 - rem;
 	}
 
@@ -1015,8 +1015,10 @@ out_eot:
 	default:
 		erofs_info("unrecognized typeflag %xh @ %llu - ignoring",
 			   th->typeflag, tar_offset);
-		(void)erofs_iostream_lskip(&tar->ios, st.st_size);
-		ret = 0;
+		ret = erofs_iostream_lskip(&tar->ios, st.st_size);
+		if (ret)
+			erofs_err("failed to skip data @ %llu: %s",
+				  tar_offset, erofs_strerror(ret));
 		goto out;
 	}
 
@@ -1231,15 +1233,13 @@ new_inode:
 			} else if (tar->rvsp_mode) {
 				inode->datasource = EROFS_INODE_DATA_SOURCE_RESVSP;
 				inode->i_ino[1] = dataoff;
-				if (erofs_iostream_lskip(&tar->ios, inode->i_size))
-					ret = -EIO;
-				else
-					ret = 0;
+				ret = erofs_iostream_lskip(&tar->ios,
+							   inode->i_size);
 			} else if (tar->index_mode) {
 				ret = tarerofs_write_chunkes(inode, dataoff);
-				if (!ret && erofs_iostream_lskip(&tar->ios,
-								 inode->i_size))
-					ret = -EIO;
+				if (!ret)
+					ret = erofs_iostream_lskip(&tar->ios,
+							inode->i_size);
 			} else if (tar->try_no_reorder &&
 				   !z_erofs_has_compressors(sbi) &&
 				   params->no_datainline) {
