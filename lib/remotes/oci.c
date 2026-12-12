@@ -856,7 +856,7 @@ static int ocierofs_process_tar_stream(struct erofs_importer *importer, int fd,
 				       const struct ocierofs_config *config,
 				       u64 *tar_offset_out)
 {
-	struct erofs_tarfile tarfile = {};
+	struct erofs_tarfile tarfile = { .aufs = true };
 	int ret, decoder, zinfo_fd;
 	struct erofs_vfile vf;
 
