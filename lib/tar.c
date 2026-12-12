@@ -154,12 +154,153 @@ static int erofs_iostream_lzma_next(struct erofs_iostream_liblzma *lzma)
 }
 #endif
 
+#if defined(HAVE_ZLIB)
+/*
+ * --ungzip: decode with inflate(), so that a refill can return as soon as
+ * the bytes asked for are there (gzread() reads until its own buffers are
+ * full)
+ */
+struct erofs_iostream_zlib {
+	u8 inbuf[32768];
+	z_stream strm;
+	struct erofs_vfile vf;
+	enum {
+		EROFS_GZ_START,		/* nothing decoded yet */
+		EROFS_GZ_MEMBER,	/* inside a gzip member */
+		EROFS_GZ_END,		/* a member ended: another may follow */
+		EROFS_GZ_RAW,		/* not gzip: the input is the tar */
+	} state;
+	bool inend;	/* the input hit EOF */
+	bool last;	/* the archive ended: decode no member after this one */
+};
+
+/*
+ * Add at least @min bytes of input to what inflate() left, unless the input
+ * ends first (inend is then set, and stays set): 0 or -errno.
+ */
+static int erofs_iostream_zlib_input(struct erofs_iostream_zlib *gz,
+				     unsigned int min)
+{
+	z_stream *strm = &gz->strm;
+	ssize_t ret;
+
+	if (gz->inend)
+		return 0;
+	if (strm->avail_in)
+		memmove(gz->inbuf, strm->next_in, strm->avail_in);
+	ret = erofs_io_read_atleast(&gz->vf, gz->inbuf + strm->avail_in, min,
+				    sizeof(gz->inbuf) - strm->avail_in);
+	if (ret < 0)
+		return ret;
+	strm->next_in = gz->inbuf;
+	strm->avail_in += ret;
+	gz->inend = ret < min;
+	return 0;
+}
+
+/*
+ * Decode until the buffer holds @want bytes or the input ends: 0 or -errno.
+ * More input is read only when no more output can be made without it.  As
+ * gzread() does, a member may follow another, and input that does not
+ * start with one is read as it is.  Where a member ends and more is
+ * needed, the input must end or go on with another member; and once the
+ * archive has ended (last), nothing after its member is read.
+ */
+static int erofs_iostream_gunzip(struct erofs_iostream *ios,
+				 unsigned int want)
+{
+	struct erofs_iostream_zlib *gz = ios->handler;
+	z_stream *strm = &gz->strm;
+	unsigned int n;
+	int ret;
+
+	while (ios->tail < want) {
+		if (gz->state == EROFS_GZ_MEMBER) {
+			strm->next_out = (u8 *)ios->buffer + ios->tail;
+			strm->avail_out = ios->bufsize - ios->tail;
+			ret = inflate(strm, Z_NO_FLUSH);
+			ios->tail = ios->bufsize - strm->avail_out;
+			if (ret == Z_STREAM_END) {
+				gz->state = EROFS_GZ_END;
+			} else if (ret == Z_BUF_ERROR && !gz->inend) {
+				/* no progress: inflate() needs more input */
+				ret = erofs_iostream_zlib_input(gz, 1);
+				if (ret)
+					return ret;
+			} else if (ret == Z_BUF_ERROR) {
+				/* the input ends inside a member */
+				goto eof;
+			} else if (ret != Z_OK) {
+				erofs_err("failed to decompress gzip input: %s",
+					  strm->msg ?: zError(ret));
+				return ret == Z_MEM_ERROR ? -ENOMEM : -EIO;
+			}
+			continue;
+		}
+		if (gz->last) {
+			ios->feof = true;
+			break;
+		}
+		if (gz->state != EROFS_GZ_RAW) {
+			/* the start of the input or the end of a member */
+			if (strm->avail_in < 2) {
+				ret = erofs_iostream_zlib_input(gz,
+						2 - strm->avail_in);
+				if (ret)
+					return ret;
+			}
+			if (strm->avail_in >= 2 && strm->next_in[0] == 0x1f &&
+			    strm->next_in[1] == 0x8b) {
+				inflateReset(strm);
+				gz->state = EROFS_GZ_MEMBER;
+				continue;
+			}
+			if (gz->state == EROFS_GZ_END && strm->avail_in) {
+				erofs_err("unexpected data after a gzip member");
+				return -EIO;
+			}
+			if (gz->state == EROFS_GZ_END) {
+				ios->feof = true;
+				break;
+			}
+			/* an empty input, which gzip -d rejects too */
+			if (!strm->avail_in)
+				goto eof;
+			gz->state = EROFS_GZ_RAW;
+		}
+		if (!strm->avail_in) {
+			ret = erofs_iostream_zlib_input(gz, 1);
+			if (ret)
+				return ret;
+			if (!strm->avail_in) {
+				ios->feof = true;
+				break;
+			}
+		}
+		n = min_t(unsigned int, strm->avail_in,
+			  ios->bufsize - ios->tail);
+		memcpy(ios->buffer + ios->tail, strm->next_in, n);
+		strm->next_in += n;
+		strm->avail_in -= n;
+		ios->tail += n;
+	}
+	return 0;
+eof:
+	erofs_err("failed to decompress gzip input: unexpected end of file");
+	return -EIO;
+}
+#endif
+
 void erofs_iostream_close(struct erofs_iostream *ios)
 {
 	free(ios->buffer);
 	if (ios->decoder == EROFS_IOS_DECODER_GZIP) {
 #if defined(HAVE_ZLIB)
-		gzclose(ios->handler);
+		struct erofs_iostream_zlib *gz = ios->handler;
+
+		inflateEnd(&gz->strm);
+		erofs_io_close(&gz->vf);
+		free(gz);
 #endif
 		return;
 	} else if (ios->decoder == EROFS_IOS_DECODER_LIBLZMA) {
@@ -186,9 +327,20 @@ int erofs_iostream_open(struct erofs_iostream *ios, int fd, int decoder)
 	ios->dumpfd = -1;
 	if (decoder == EROFS_IOS_DECODER_GZIP) {
 #if defined(HAVE_ZLIB)
-		ios->handler = gzdopen(fd, "r");
-		if (!ios->handler)
+		struct erofs_iostream_zlib *gz;
+		int ret;
+
+		gz = calloc(1, sizeof(*gz));
+		if (!gz)
 			return -ENOMEM;
+		gz->vf = (struct erofs_vfile){ .fd = fd };
+		/* gzip only, as gzread() */
+		ret = inflateInit2(&gz->strm, 15 + 16);
+		if (ret != Z_OK) {
+			free(gz);
+			return ret == Z_MEM_ERROR ? -ENOMEM : -EFAULT;
+		}
+		ios->handler = gz;
 		ios->sz = fsz = 0;
 		ios->bufsize = 32768;
 #else
@@ -273,21 +425,11 @@ int erofs_iostream_read(struct erofs_iostream *ios, void **buf, u64 bytes)
 	if (!ios->feof) {
 		if (ios->decoder == EROFS_IOS_DECODER_GZIP) {
 #if defined(HAVE_ZLIB)
-			ret = gzread(ios->handler, ios->buffer + rabytes,
-				     ios->bufsize - rabytes);
-			if (ret <= 0) {
-				const char *errstr;
-				int errnum;
-
-				errstr = gzerror(ios->handler, &errnum);
-				if (!ret && errnum == Z_STREAM_END) {
-					ios->feof = true;
-				} else {
-					erofs_err("failed to gzread: %s", errstr);
-					return -EIO;
-				}
-			}
-			ios->tail += ret;
+			ret = erofs_iostream_gunzip(ios,
+					min_t(u64, bytes, ios->bufsize));
+			if (ret)
+				return ret;
+			ret = ios->tail - rabytes;
 #else
 			return -EOPNOTSUPP;
 #endif
@@ -423,18 +565,24 @@ int erofs_iostream_lskip(struct erofs_iostream *ios, u64 sz)
 }
 
 /*
- * At the end of the archive, decode the rest of the compressed stream that
- * it ends in, so that the stream's integrity check covers all that was
+ * At the end of the archive, decode the rest of the gzip member or xz
+ * stream that it ends in, so that its integrity check covers all that was
  * imported (and a dump file gets the rest of it), but read nothing after
- * that stream: the writer of a pipe may keep it open.  No more bytes come
- * after this (feof), however often it is called: 0 or -errno.
+ * it: the writer of a pipe may keep it open.  No more bytes come after
+ * this (feof), however often it is called: 0 or -errno.
  */
 static int erofs_iostream_finish(struct erofs_iostream *ios)
 {
 	void *buf;
 	int ret;
 
-	if (ios->decoder == EROFS_IOS_DECODER_LIBLZMA) {
+	if (ios->decoder == EROFS_IOS_DECODER_GZIP) {
+#if defined(HAVE_ZLIB)
+		struct erofs_iostream_zlib *gz = ios->handler;
+
+		gz->last = true;
+#endif
+	} else if (ios->decoder == EROFS_IOS_DECODER_LIBLZMA) {
 #ifdef HAVE_LIBLZMA
 		ios->lzma->last = true;
 #endif
