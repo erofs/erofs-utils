@@ -838,6 +838,13 @@ restart:
 	tar_offset = tar->offset;
 	ret = erofs_iostream_read(&tar->ios, (void **)&th, sizeof(*th));
 	if (ret != sizeof(*th)) {
+		/* the input may end between headers, but not inside one */
+		if (tar->ios.feof && ret) {
+			erofs_err("unexpected end of file in a header @ %llu",
+				  tar_offset);
+			ret = -EIO;
+			goto out;
+		}
 		if (tar->ios.feof) {
 			erofs_warn("unexpected end of file @ %llu (may be non-standard tar without end of archive zeros)", tar_offset);
 			ret = 1;
