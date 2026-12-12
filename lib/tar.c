@@ -1218,6 +1218,11 @@ new_inode:
 	}
 
 	if (whout) {
+		/* a whiteout is a 0:0 character device: skip any data it has */
+		ret = tarerofs_skip_data(tar, st.st_size, eh.path);
+		if (ret)
+			goto out;
+		st.st_size = 0;
 		inode->i_mode = (inode->i_mode & ~S_IFMT) | S_IFCHR;
 		inode->u.i_rdev = EROFS_WHITEOUT_DEV;
 		d->type = EROFS_FT_CHRDEV;
