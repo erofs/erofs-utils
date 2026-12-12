@@ -855,7 +855,8 @@ restart:
 			ret = 1;
 			goto out;
 		}
-		if (tar->headeronly_mode || tar->ddtaridx_mode) {
+		/* a short read ends these streams, but a failed one does not */
+		if (ret >= 0 && (tar->headeronly_mode || tar->ddtaridx_mode)) {
 			ret = 1;
 			goto out;
 		}
