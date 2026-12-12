@@ -785,6 +785,22 @@ static int tarerofs_write_file_data(struct erofs_inode *inode,
 	return nread < 0 ? nread : 0;
 }
 
+/* skip the data of an entry that nothing reads */
+static int tarerofs_skip_data(struct erofs_tarfile *tar, u64 size,
+			      const char *path)
+{
+	int ret;
+
+	/* header-only and ddtaridx streams contain no data blocks to skip */
+	if (!size || tar->headeronly_mode || tar->ddtaridx_mode)
+		return 0;
+	ret = erofs_iostream_lskip(&tar->ios, size);
+	if (ret)
+		erofs_err("failed to skip %llu bytes of data of %s: %s",
+			  (unsigned long long)size, path, erofs_strerror(ret));
+	return ret;
+}
+
 int tarerofs_parse_tar(struct erofs_importer *im, struct erofs_tarfile *tar)
 {
 	struct erofs_pax_header eh = tar->global;
@@ -905,6 +921,15 @@ out_eot:
 		ret = -EFSCORRUPTED;
 		goto out;
 	}
+
+	/*
+	 * POSIX stores no data blocks for typeflags '1'-'6', whatever the
+	 * size field says.  Only pax lets a hard link carry data: trust a pax
+	 * size record there (as GNU tar does), never the ustar size field.
+	 */
+	if (th->typeflag >= '1' && th->typeflag <= '6' &&
+	    (th->typeflag != '1' || !eh.use_size))
+		st.st_size = 0;
 
 	if (th->typeflag <= '7' && !eh.path) {
 		eh.path = path;
@@ -1111,6 +1136,10 @@ out_eot:
 	} else if (opq) {
 		DBG_BUGON(d->type == EROFS_FT_UNKNOWN);
 		DBG_BUGON(!d->inode);
+		/* an opaque marker only sets an xattr: skip any data it has */
+		ret = tarerofs_skip_data(tar, st.st_size, eh.path);
+		if (ret)
+			goto out;
 		/*
 		 * needed if the tar tree is used soon, thus we have no chance
 		 * to generate it from xattrs.  No impact to mergefs.
@@ -1121,6 +1150,10 @@ out_eot:
 		struct erofs_dentry *d2;
 		bool dumb;
 
+		/* the link shares its target's data: skip any data it has */
+		ret = tarerofs_skip_data(tar, st.st_size, eh.path);
+		if (ret)
+			goto out;
 		if (S_ISDIR(st.st_mode)) {
 			ret = -EISDIR;
 			goto out;
