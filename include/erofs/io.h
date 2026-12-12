@@ -82,6 +82,8 @@ int erofs_io_fallocate(struct erofs_vfile *vf, u64 offset, size_t len, bool pad)
 int erofs_io_ftruncate(struct erofs_vfile *vf, u64 length);
 ssize_t erofs_io_pread(struct erofs_vfile *vf, void *buf, size_t len, u64 offset);
 ssize_t erofs_io_read(struct erofs_vfile *vf, void *buf, size_t len);
+ssize_t erofs_io_read_atleast(struct erofs_vfile *vf, void *buf, size_t min,
+			      size_t len);
 off_t erofs_io_lseek(struct erofs_vfile *vf, u64 offset, int whence);
 
 ssize_t erofs_copy_file_range(int fd_in, u64 *off_in, int fd_out, u64 *off_out,

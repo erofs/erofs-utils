@@ -529,32 +529,53 @@ out:
 	return __erofs_copy_file_range(fd_in, off_in, fd_out, off_out, length);
 }
 
-ssize_t erofs_io_read(struct erofs_vfile *vf, void *buf, size_t bytes)
+/*
+ * Read at least @min bytes and at most @len (@min <= @len), one read at a
+ * time, as a stdio buffer refill or Go's io.ReadAtLeast() does: a short
+ * read is normal, and only a read of 0 is the end of the file.  Returns
+ * the bytes read, fewer than @min only at the end of the file, or -errno
+ * (the bytes read before the error are not counted).
+ */
+ssize_t erofs_io_read_atleast(struct erofs_vfile *vf, void *buf, size_t min,
+			      size_t len)
 {
-	ssize_t i = 0;
+	size_t i = 0;
+	ssize_t ret;
 
-	if (vf->ops)
-		return vf->ops->read(vf, buf, bytes);
-
-	while (bytes) {
-		int len = bytes > INT_MAX ? INT_MAX : bytes;
-		int ret;
-
-		ret = read(vf->fd, buf + i, len);
-		if (ret < 1) {
-			if (ret == 0) {
-				break;
-			} else if (errno != EINTR) {
+	DBG_BUGON(min > len);
+	while (i < min) {
+		if (vf->ops) {
+			ret = vf->ops->read(vf, buf + i, len - i);
+			if (ret < 0)
+				return ret;
+		} else {
+			ret = read(vf->fd, buf + i, min_t(size_t, len - i,
+							  INT_MAX));
+			if (ret < 0) {
+				if (errno == EINTR)
+					continue;
+				ret = -errno;
 				erofs_err("failed to read : %s",
-					  strerror(errno));
-				return -errno;
+					  erofs_strerror(ret));
+				return ret;
 			}
-			continue;
 		}
-		bytes -= ret;
+		if (!ret)
+			break;
 		i += ret;
 	}
 	return i;
+}
+
+/*
+ * A file descriptor is read for all @bytes unless the file ends first, as
+ * readn() does; a vfile with a read() of its own gets one call of it.
+ */
+ssize_t erofs_io_read(struct erofs_vfile *vf, void *buf, size_t bytes)
+{
+	if (vf->ops)
+		return vf->ops->read(vf, buf, bytes);
+	return erofs_io_read_atleast(vf, buf, bytes, bytes);
 }
 
 ssize_t erofs_io_write(struct erofs_vfile *vf, void *buf, size_t len)

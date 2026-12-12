@@ -231,12 +231,17 @@ int erofs_iostream_read(struct erofs_iostream *ios, void **buf, u64 bytes)
 			if (!ret)
 				ios->feof = true;
 		} else {
-			ret = erofs_io_read(&ios->vf, ios->buffer + rabytes,
-					    ios->bufsize - rabytes);
+			unsigned int want = min_t(u64, bytes, ios->bufsize);
+
+			/* at least what is asked for, at most the buffer */
+			ret = erofs_io_read_atleast(&ios->vf,
+					ios->buffer + rabytes, want - rabytes,
+					ios->bufsize - rabytes);
 			if (ret < 0)
 				return ret;
 			ios->tail += ret;
-			if (ret < ios->bufsize - rabytes)
+			/* fewer bytes than asked for only at the end */
+			if (ios->tail < want)
 				ios->feof = true;
 		}
 		if (__erofs_unlikely(ios->dumpfd >= 0))
