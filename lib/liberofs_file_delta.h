@@ -17,7 +17,8 @@ struct erofs_file_delta;
 struct erofs_file_delta_ops {
 	/*
 	 * Maximum power-of-two boundary alignment in bytes; 0 means no updates.
-	 * EOF need not be aligned. BIT_ULL(63) means no boundary constraint.
+	 * All replacement boundaries, including the delta EOF, must be aligned.
+	 * BIT_ULL(63) means no boundary constraint.
 	 */
 	erofs_off_t (*get_alignment)(struct erofs_file_delta *fdl);
 	/*
@@ -36,5 +37,8 @@ struct erofs_file_delta {
 
 /* The caller retains ownership of vf. Return ERR_PTR() on failure. */
 struct erofs_file_delta *erofs_dm_persistent_open(struct erofs_vfile *vf);
+
+/* Caller retains vf; dir locates relative backing files, owned by the delta. */
+struct erofs_file_delta *erofs_qcow2_open(struct erofs_vfile *vf, const char *dir);
 
 #endif

@@ -112,9 +112,15 @@ static int erofs_manifest_decode(char *s)
 	return 0;
 }
 
+enum {
+	EROFS_MANIFEST_DELTA_NONE,
+	EROFS_MANIFEST_DELTA_DM_SNAP,
+	EROFS_MANIFEST_DELTA_QCOW2,
+};
+
 static int erofs_manifest_load_local(struct erofs_importer *im,
 		struct erofs_inode *root,
-		char *imagepath, const char *srcpath, bool delta_fmt)
+		char *imagepath, char *srcpath, unsigned int delta_fmt)
 {
 	struct erofs_inode *inode, *parent;
 	struct erofs_dentry *d;
@@ -147,7 +153,23 @@ static int erofs_manifest_load_local(struct erofs_importer *im,
 		input.fd = erofs_os_open(srcpath, O_RDONLY | O_BINARY);
 		if (input.fd < 0)
 			return -errno;
-		fdl = erofs_dm_persistent_open(&input);
+		if (delta_fmt == EROFS_MANIFEST_DELTA_QCOW2) {
+			const char *slash = strrchr(srcpath, '/');
+#if defined(_WIN32) && !defined(__CYGWIN__)
+			const char *backslash = strrchr(srcpath, '\\');
+
+			if (backslash && (!slash || backslash > slash))
+				slash = backslash;
+			if (!slash &&
+			    ((srcpath[0] >= 'A' && srcpath[0] <= 'Z') ||
+			     (srcpath[0] >= 'a' && srcpath[0] <= 'z')) && srcpath[1] == ':')
+				slash = srcpath + 1;
+#endif
+			srcpath[slash ? slash - srcpath + 1 : 0] = '\0';
+			fdl = erofs_qcow2_open(&input, srcpath);
+		} else {
+			fdl = erofs_dm_persistent_open(&input);
+		}
 		if (IS_ERR(fdl)) {
 			ret = PTR_ERR(fdl);
 		} else {
@@ -253,7 +275,7 @@ static int erofs_manifest_parse_record(struct erofs_importer *im,
 {
 	char *fields[3], *token, *imagepath, *payload, *srcpath;
 	unsigned int nr = 0;
-	bool dm_snap = false;
+	unsigned int delta_fmt = EROFS_MANIFEST_DELTA_NONE;
 	int ret;
 
 	while ((token = strsep(&line, " "))) {
@@ -271,21 +293,24 @@ static int erofs_manifest_parse_record(struct erofs_importer *im,
 		if (len <= 6 || fields[0][len - 1] != ']' || nr != 3)
 			return -EINVAL;
 		fields[0][len - 1] = '\0';
-		if (strcmp(fields[0] + 5, "DM_SNAP"))
+		if (!strcmp(fields[0] + 5, "DM_SNAP"))
+			delta_fmt = EROFS_MANIFEST_DELTA_DM_SNAP;
+		else if (!strcmp(fields[0] + 5, "QCOW2"))
+			delta_fmt = EROFS_MANIFEST_DELTA_QCOW2;
+		else
 			return -EOPNOTSUPP;
-		dm_snap = true;
 	}
-	if (nr != (dm_snap ? 3 : 2))
+	if (nr != (delta_fmt ? 3 : 2))
 		return -EINVAL;
-	imagepath = fields[dm_snap ? 1 : 0];
-	payload = fields[dm_snap ? 2 : 1];
+	imagepath = fields[delta_fmt ? 1 : 0];
+	payload = fields[delta_fmt ? 2 : 1];
 	if (erofs_manifest_decode(imagepath) || *imagepath != '/' ||
 	    erofs_manifest_decode(payload))
 		return -EINVAL;
 	if (asprintf(&srcpath, "%s/%s", im->params->source, payload) < 0)
 		return -ENOMEM;
 	ret = erofs_manifest_load_local(im, root,
-				       imagepath, srcpath, dm_snap);
+				       imagepath, srcpath, delta_fmt);
 	free(srcpath);
 	return ret;
 }
