@@ -109,6 +109,7 @@ static struct option long_options[] = {
 	{"xattr-inode-digest", optional_argument, NULL, 539},
 	{"manifest", required_argument, NULL, 540},
 	{"omit-fsmeta", no_argument, NULL, 541},
+	{"no-discard", no_argument, NULL, 542},
 	{0, 0, 0, 0},
 };
 
@@ -218,6 +219,7 @@ static void usage(int argc, char **argv)
 		" --max-extent-bytes=#   set maximum decompressed extent size # in bytes\n"
 		" --manifest=X           build from manifest X and DATADIR, optionally with base images\n"
 		" --mount-point=X        X=prefix of target fs path (default: /)\n"
+		" --no-discard           skip the initial discard of the target block device\n"
 		" --omit-fsmeta          omit source fsmeta devices in blob-index rebuilds\n"
 		" --preserve-mtime       keep per-file modification time strictly\n"
 		" --offset=#             skip # bytes at the beginning of IMAGE.\n"
@@ -1533,6 +1535,9 @@ static int mkfs_parse_options_cfg(struct erofs_importer_params *params,
 			break;
 		case 541:
 			mkfscfg.omit_fsmeta = true;
+			break;
+		case 542:
+			cfg.c_nodiscard = true;
 			break;
 		case 'V':
 			version();

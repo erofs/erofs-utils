@@ -327,6 +327,8 @@ repeat:
 			return ret;
 		}
 		sbi->devsz = round_down(sbi->devsz, erofs_blksiz(sbi));
+		if (cfg.c_nodiscard)
+			break;
 		ret = erofs_bdev_discard(fd, 0, sbi->devsz);
 		if (ret)
 			erofs_err("failed to erase block device(%s): %s",
