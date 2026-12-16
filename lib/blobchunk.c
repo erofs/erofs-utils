@@ -169,8 +169,9 @@ int erofs_chunk_apply_deltas(struct erofs_inode *inode,
 {
 	struct erofs_sb_info *sbi = inode->sbi;
 	struct erofs_delta_map delta;
-	union erofs_chunk_index_slot *indexes, *old = inode->chunkindexes;
+	union erofs_chunk_index_slot *indexes, *old = NULL;
 	struct erofs_chunkitem *chunk;
+	struct erofs_chunkitem flat = { .blkaddr = EROFS_NULL_ADDR };
 	erofs_off_t pos, alignment, len;
 	unsigned int oldbits, chunkbits;
 	u64 count, i;
@@ -178,15 +179,26 @@ int erofs_chunk_apply_deltas(struct erofs_inode *inode,
 	u8 *buf = NULL;
 	int ret;
 
-	if (inode->datalayout != EROFS_INODE_CHUNK_BASED)
+	if (inode->datalayout == EROFS_INODE_CHUNK_BASED) {
+		old = inode->chunkindexes;
+		DBG_BUGON(!old);
+		oldbits = inode->u.chunkbits;
+	} else if (inode->datalayout == EROFS_INODE_FLAT_PLAIN) {
+		DBG_BUGON(inode->datasource != EROFS_INODE_DATA_SOURCE_NONE);
+		if (inode->u.i_blkaddr != EROFS_NULL_ADDR) {
+			flat.blkaddr = erofs_inode_dev_baddr(inode);
+			flat.device_id = inode->u.i_blkaddr >> EROFS_I_BLKADDR_DEV_ID_BIT;
+		}
+		oldbits = max_t(unsigned int, sbi->blkszbits,
+				inode->i_size > 1 ? ilog2(inode->i_size - 1) + 1 : 0);
+	} else {
 		return -EOPNOTSUPP;
+	}
 	if (!fdl || !inode->i_size)
 		return 0;
 	alignment = fdl->ops->get_alignment(fdl);
 	if (!alignment)
 		return 0;
-	DBG_BUGON(!old);
-	oldbits = inode->u.chunkbits;
 	chunkbits = min_t(unsigned int, oldbits, ilog2(alignment));
 	chunkbits = min_t(unsigned int, chunkbits, EROFS_DELTA_CHUNK_MAX_BITS);
 	if (chunkbits < sbi->blkszbits)
@@ -205,9 +217,11 @@ int erofs_chunk_apply_deltas(struct erofs_inode *inode,
 		erofs_off_t within;
 
 		pos = i << chunkbits;
-		chunk = old[pos >> oldbits].chunk;
-		within = pos & ((1ULL << oldbits) - 1);
-		if (within && chunk->blkaddr != EROFS_NULL_ADDR) {
+		chunk = old ? old[pos >> oldbits].chunk : &flat;
+		within = old ? pos & ((1ULL << oldbits) - 1) : pos;
+		if (chunk->blkaddr == EROFS_NULL_ADDR) {
+			chunk = &erofs_holechunk;
+		} else if (within || !old) {
 			chunk = erofs_get_unhashed_chunk(sbi, chunk->device_id,
 				chunk->blkaddr + erofs_blknr(sbi, within), 0);
 			if (IS_ERR(chunk)) {
@@ -277,9 +291,9 @@ int erofs_chunk_apply_deltas(struct erofs_inode *inode,
 	inode->extent_isize = count * sizeof(struct erofs_inode_chunk_index);
 	inode->datalayout = EROFS_INODE_CHUNK_BASED;
 	inode->u.chunkbits = chunkbits;
-	inode->u.chunkformat = (inode->u.chunkformat & EROFS_CHUNK_FORMAT_48BIT) |
-		EROFS_CHUNK_FORMAT_INDEXES |
+	inode->u.chunkformat = EROFS_CHUNK_FORMAT_INDEXES |
 		(chunkbits - sbi->blkszbits);
+	erofs_inode_fixup_chunkformat(inode);
 	indexes = NULL;
 	ret = 0;
 out:

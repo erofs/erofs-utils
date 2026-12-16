@@ -147,9 +147,18 @@ static int erofs_manifest_load_local(struct erofs_importer *im,
 		inode = d ? d->inode : root;
 		if (!S_ISREG(inode->i_mode) || !inode->i_size)
 			return -EINVAL;
-		/* TODO: prepare chunk indexes for locally imported targets. */
-		if (inode->datalayout != EROFS_INODE_CHUNK_BASED || !inode->chunkindexes)
+		switch (inode->datalayout) {
+		case EROFS_INODE_CHUNK_BASED:
+			if (!inode->chunkindexes)
+				return -EOPNOTSUPP;
+			break;
+		case EROFS_INODE_FLAT_PLAIN:
+			if (inode->datasource != EROFS_INODE_DATA_SOURCE_NONE)
+				return -EOPNOTSUPP;
+			break;
+		default:
 			return -EOPNOTSUPP;
+		}
 		input.fd = erofs_os_open(srcpath, O_RDONLY | O_BINARY);
 		if (input.fd < 0)
 			return -errno;
