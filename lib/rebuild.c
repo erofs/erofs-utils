@@ -272,7 +272,19 @@ static int erofs_rebuild_load_chunk_index(struct erofs_rebuild_params *params,
 	u64 count, i;
 	erofs_off_t chunksize;
 
-	if (inode->datalayout == EROFS_INODE_FLAT_PLAIN) {
+	if (inode->datalayout == EROFS_INODE_CHUNK_BASED) {
+		chunkbits = inode->u.chunkbits;
+		if (chunkbits < dst_sb->blkszbits) {
+			erofs_err("%s: chunk size %u is smaller than the target block size %u",
+				  inode->i_srcpath, 1U << chunkbits,
+				  1U << dst_sb->blkszbits);
+			return -EINVAL;
+		}
+	} else if (inode->datalayout != EROFS_INODE_FLAT_PLAIN) {
+		erofs_err("%s: unsupported datalayout %d", inode->i_srcpath,
+			  inode->datalayout);
+		return -EOPNOTSUPP;
+	} else if (erofs_sb_has_48bit(dst_sb)) {
 		struct erofs_map_dev mdev = {};
 
 		if (inode->u.i_blkaddr == EROFS_NULL_ADDR)
@@ -285,18 +297,12 @@ static int erofs_rebuild_load_chunk_index(struct erofs_rebuild_params *params,
 		inode->u.i_blkaddr = erofs_blknr(dst_sb, mdev.m_pa) |
 			((u64)mdev.m_deviceid << EROFS_I_BLKADDR_DEV_ID_BIT);
 		return 0;
-	}
-	if (inode->datalayout != EROFS_INODE_CHUNK_BASED) {
-		erofs_err("%s: unsupported datalayout %d ", inode->i_srcpath,
-			  inode->datalayout);
-		return -EOPNOTSUPP;
-	}
-
-	chunkbits = inode->u.chunkbits;
-	if (chunkbits < dst_sb->blkszbits) {
-		erofs_err("%s: chunk size %u is smaller than the target block size %u",
-			  inode->i_srcpath, 1U << chunkbits, 1U << dst_sb->blkszbits);
-		return -EINVAL;
+	} else {
+		/* The final unified address may exceed the 32-bit limit. */
+		chunkbits = dst_sb->blkszbits;
+		if (inode->i_size > erofs_blksiz(dst_sb))
+			chunkbits = min_t(unsigned int, ilog2(inode->i_size - 1) + 1,
+					  dst_sb->blkszbits + EROFS_CHUNK_FORMAT_BLKBITS_MASK);
 	}
 	chunksize = 1ULL << chunkbits;
 	count = inode->i_size / chunksize + !!(inode->i_size % chunksize);
@@ -341,6 +347,8 @@ static int erofs_rebuild_load_chunk_index(struct erofs_rebuild_params *params,
 		}
 		idx++->chunk = chunk;
 	}
+	inode->datalayout = EROFS_INODE_CHUNK_BASED;
+	inode->u.chunkbits = chunkbits;
 	inode->u.chunkformat = EROFS_CHUNK_FORMAT_INDEXES;
 	inode->u.chunkformat |= chunkbits - dst_sb->blkszbits;
 	return 0;
@@ -671,6 +679,10 @@ int erofs_rebuild_load_tree(struct erofs_rebuild_params *params)
 	}
 
 	if (params->datamode == EROFS_REBUILD_DATA_BLOB_INDEX) {
+		if (erofs_sb_has_48bit(sbi) && !erofs_sb_has_48bit(dst_sbi)) {
+			erofs_err("%s requires 48-bit addressing", fsid);
+			return -EOPNOTSUPP;
+		}
 		if (erofs_sb_has_ztailpacking(sbi))
 			erofs_sb_set_ztailpacking(dst_sbi);
 		if (erofs_sb_has_dedupe(sbi))
@@ -682,8 +694,6 @@ int erofs_rebuild_load_tree(struct erofs_rebuild_params *params)
 			ret = -EOPNOTSUPP;
 			goto out;
 		}
-		if (erofs_sb_has_48bit(sbi))
-			erofs_sb_set_48bit(dst_sbi);
 	}
 
 	inode.nid = sbi->root_nid;

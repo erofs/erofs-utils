@@ -1767,6 +1767,9 @@ static int erofs_mkfs_rebuild_load_trees(struct erofs_inode *root)
 					  src->dif0.src_path);
 				return -EINVAL;
 			}
+			/* Decide the flat layout policy before loading any tree. */
+			if (erofs_sb_has_48bit(src))
+				erofs_sb_set_48bit(&g_sbi);
 			omit_fsmeta = mkfscfg.omit_fsmeta && src->extra_devices;
 			if (src->extra_devices >= ARRAY_SIZE(src->blobfd) ||
 			    src->extra_devices + !omit_fsmeta > UINT16_MAX - extra_devices)
