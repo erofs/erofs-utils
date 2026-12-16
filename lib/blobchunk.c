@@ -293,7 +293,6 @@ int erofs_chunk_apply_deltas(struct erofs_inode *inode,
 	inode->u.chunkbits = chunkbits;
 	inode->u.chunkformat = EROFS_CHUNK_FORMAT_INDEXES |
 		(chunkbits - sbi->blkszbits);
-	erofs_inode_fixup_chunkformat(inode);
 	indexes = NULL;
 	ret = 0;
 out:
@@ -302,36 +301,40 @@ out:
 	return ret;
 }
 
-void erofs_inode_fixup_chunkformat(struct erofs_inode *inode)
+int erofs_inode_fixup_chunkformat(struct erofs_inode *inode)
 {
 	union erofs_chunk_index_slot *chunks = inode->chunkindexes;
-	unsigned int unit, src;
-	u64 extent_count;
-	bool _48bit;
+	unsigned int unit, count, i;
 
 	if (inode->u.chunkformat & EROFS_CHUNK_FORMAT_INDEXES)
 		unit = sizeof(struct erofs_inode_chunk_index);
 	else
 		unit = EROFS_BLOCK_MAP_ENTRY_SIZE;
 
-	_48bit = inode->u.chunkformat & EROFS_CHUNK_FORMAT_48BIT;
-	if (_48bit)
-		return;
+	count = inode->extent_isize / unit;
+	for (i = 0; i < count; ++i) {
+		erofs_blk_t blkaddr = chunks[i].chunk->blkaddr;
 
-	extent_count = inode->extent_isize / unit;
-	for (src = 0; src < extent_count; ++src) {
-		struct erofs_chunkitem *chunk = chunks[src].chunk;
-
-		if (chunk->blkaddr == EROFS_NULL_ADDR)
-			continue;
 		/* The all-ones address denotes a hole in a 32-bit index. */
-		if (chunk->blkaddr >= UINT32_MAX) {
-			_48bit = true;
+		if (blkaddr != EROFS_NULL_ADDR && blkaddr >= UINT32_MAX)
 			break;
-		}
 	}
-	if (_48bit)
-		inode->u.chunkformat |= EROFS_CHUNK_FORMAT_48BIT;
+	if (i == count)
+		return 0;
+
+	if (unit == EROFS_BLOCK_MAP_ENTRY_SIZE) {
+		if (cfg.c_force_chunkformat == FORCE_INODE_BLOCK_MAP) {
+			erofs_err("%s requires 48-bit chunk indexes", inode->i_srcpath);
+			return -EINVAL;
+		}
+		if (count > min_t(u64, UINT_MAX, SSIZE_MAX) /
+			    sizeof(struct erofs_inode_chunk_index))
+			return -E2BIG;
+		inode->extent_isize = count * sizeof(struct erofs_inode_chunk_index);
+		inode->u.chunkformat |= EROFS_CHUNK_FORMAT_INDEXES;
+	}
+	inode->u.chunkformat |= EROFS_CHUNK_FORMAT_48BIT;
+	return 0;
 }
 
 s64 erofs_write_chunk_indexes(struct erofs_inode *inode, struct erofs_vfile *vf,
@@ -690,7 +693,6 @@ int tarerofs_write_chunkes(struct erofs_inode *inode, erofs_off_t data_offset)
 	 * after 1.9 is out.
 	 */
 	if (blkaddr > UINT32_MAX) {
-		inode->u.chunkformat |= EROFS_CHUNK_FORMAT_48BIT;
 		erofs_info("48-bit block addressin enabled for indexing larger tar");
 		erofs_sb_set_48bit(sbi);
 	}

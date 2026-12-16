@@ -821,7 +821,6 @@ int erofs_iflush(struct erofs_inode *inode)
 	} else if (is_inode_layout_compression(inode)) {
 		u1.blocks_lo = cpu_to_le32(inode->u.i_blocks);
 	} else if (inode->datalayout == EROFS_INODE_CHUNK_BASED) {
-		erofs_inode_fixup_chunkformat(inode);
 		u1.c.format = cpu_to_le16(inode->u.chunkformat);
 	} else {
 		ret = erofs_inode_map_flat_blkaddr(inode);
@@ -1022,6 +1021,13 @@ static int erofs_prepare_inode_buffer(struct erofs_importer *im,
 
 	DBG_BUGON(inode->bh || inode->bh_inline);
 
+	/* A 48-bit address can expand a block map to 8-byte indexes. */
+	if (inode->datalayout == EROFS_INODE_CHUNK_BASED) {
+		int ret = erofs_inode_fixup_chunkformat(inode);
+
+		if (ret)
+			return ret;
+	}
 	if (erofs_inode_need_48bit(inode)) {
 		if (!erofs_sb_has_48bit(sbi))
 			return -ENOSPC;
