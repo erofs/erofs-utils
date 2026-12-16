@@ -180,7 +180,7 @@ int erofs_chunk_apply_deltas(struct erofs_inode *inode,
 
 	if (inode->datalayout != EROFS_INODE_CHUNK_BASED)
 		return -EOPNOTSUPP;
-	if (!fdl)
+	if (!fdl || !inode->i_size)
 		return 0;
 	alignment = fdl->ops->get_alignment(fdl);
 	if (!alignment)
@@ -191,7 +191,7 @@ int erofs_chunk_apply_deltas(struct erofs_inode *inode,
 	chunkbits = min_t(unsigned int, chunkbits, EROFS_DELTA_CHUNK_MAX_BITS);
 	if (chunkbits < sbi->blkszbits)
 		return -EOPNOTSUPP;
-	count = round_up(inode->i_size, 1ULL << chunkbits) >> chunkbits;
+	count = ((inode->i_size - 1) >> chunkbits) + 1;
 	if (count > min_t(u64, UINT_MAX, SSIZE_MAX) /
 		    sizeof(struct erofs_inode_chunk_index))
 		return -E2BIG;
