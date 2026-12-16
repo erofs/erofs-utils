@@ -750,20 +750,27 @@ static int erofs_write_dir_file(const struct erofs_importer *im,
 	return err;
 }
 
+static bool erofs_flat_blkaddr_fits(struct erofs_inode *inode,
+				    erofs_blk_t blkaddr, erofs_blk_t mask)
+{
+	/* FLAT_PLAIN reserves the all-ones address for holes. */
+	return blkaddr < mask || (blkaddr == mask &&
+				  inode->datalayout != EROFS_INODE_FLAT_PLAIN);
+}
+
 static int erofs_inode_map_flat_blkaddr(struct erofs_inode *inode)
 {
-	const struct erofs_sb_info *sbi = inode->sbi;
-	erofs_blk_t dev_startblk;
+	struct erofs_sb_info *sbi = inode->sbi;
+	erofs_blk_t dev_startblk, blkaddr;
 	int dev_id;
 
 	if (inode->u.i_blkaddr == EROFS_NULL_ADDR)
 		return 0;
 
 	dev_id = inode->u.i_blkaddr >> EROFS_I_BLKADDR_DEV_ID_BIT;
-	if (!dev_id)
-		return 0;
-
-	if (dev_id <= sbi->extra_devices) {
+	if (!dev_id) {
+		dev_startblk = 0;
+	} else if (dev_id <= sbi->extra_devices) {
 		if (!sbi->devs[dev_id - 1].uniaddr) {
 			DBG_BUGON(1);	/* impossible now */
 			return -EBUSY;
@@ -777,7 +784,11 @@ static int erofs_inode_map_flat_blkaddr(struct erofs_inode *inode)
 		DBG_BUGON(dev_id != sbi->extra_devices + 1);
 		dev_startblk = sbi->metazone_startblk;
 	}
-	inode->u.i_blkaddr = erofs_inode_dev_baddr(inode) + dev_startblk;
+	blkaddr = erofs_inode_dev_baddr(inode) + dev_startblk;
+	if (!erofs_flat_blkaddr_fits(inode, blkaddr,
+			erofs_sb_has_48bit(sbi) ? BIT_ULL(48) - 1 : UINT32_MAX))
+		return -EOVERFLOW;
+	inode->u.i_blkaddr = blkaddr;
 	return 0;
 }
 
@@ -823,7 +834,7 @@ int erofs_iflush(struct erofs_inode *inode)
 	    inode->u.i_blocks > UINT32_MAX) {
 		nb.blocks_hi = cpu_to_le16(inode->u.i_blocks >> 32);
 	} else if (inode->datalayout != EROFS_INODE_CHUNK_BASED &&
-		   inode->u.i_blkaddr > UINT32_MAX) {
+		   !erofs_flat_blkaddr_fits(inode, inode->u.i_blkaddr, UINT32_MAX)) {
 		nb.startblk_hi = cpu_to_le16(inode->u.i_blkaddr >> 32);
 		if (inode->u.i_blkaddr == EROFS_NULL_ADDR) {
 			nlink_1 = false;
@@ -962,6 +973,12 @@ static int erofs_prepare_tail_block(struct erofs_inode *inode)
 			return -EIO;
 		}
 	} else {
+		/*
+		 * TODO: For hard-linked regular files with only tail data,
+		 * account for a possible 48-bit block address when sizing
+		 * the inode.  The tail block is allocated after inode space
+		 * is reserved.
+		 */
 		inode->lazy_tailblock = true;
 	}
 	if (is_inode_layout_compression(inode))
@@ -971,15 +988,17 @@ static int erofs_prepare_tail_block(struct erofs_inode *inode)
 
 static bool erofs_inode_need_48bit(struct erofs_inode *inode)
 {
-	if (inode->datalayout == EROFS_INODE_CHUNK_BASED) {
-		if (inode->u.chunkformat & EROFS_CHUNK_FORMAT_48BIT)
-			return true;
-	} else if (!is_inode_layout_compression(inode)) {
-		if (inode->u.i_blkaddr != EROFS_NULL_ADDR &&
-		    erofs_inode_dev_baddr(inode) > UINT32_MAX)
-			return true;
-	}
-	return false;
+	if (inode->datalayout == EROFS_INODE_CHUNK_BASED)
+		return inode->u.chunkformat & EROFS_CHUNK_FORMAT_48BIT;
+	if (is_inode_layout_compression(inode) ||
+	    inode->u.i_blkaddr == EROFS_NULL_ADDR)
+		return false;
+
+	/* The device base is unknown and an inline tail may spill to disk. */
+	if (S_ISREG(inode->i_mode) && erofs_sb_has_48bit(inode->sbi))
+		return inode->u.i_blkaddr >= UINT32_MAX;
+	return !erofs_flat_blkaddr_fits(inode, erofs_inode_dev_baddr(inode),
+				       UINT32_MAX);
 }
 
 static u64 erofs_inode_meta_size(struct erofs_inode *inode)
@@ -1007,9 +1026,15 @@ static int erofs_prepare_inode_buffer(struct erofs_importer *im,
 		if (!erofs_sb_has_48bit(sbi))
 			return -ENOSPC;
 		if (inode->inode_isize == sizeof(struct erofs_inode_compact) &&
-		    inode->i_nlink != 1)
+		    inode->i_nlink != 1) {
+			if (params->force_inodeversion == EROFS_FORCE_INODE_COMPACT) {
+				erofs_err("file %s cannot be in compact form",
+					  inode->i_srcpath);
+				return -EINVAL;
+			}
 			inode->inode_isize =
 				sizeof(struct erofs_inode_extended);
+		}
 	}
 	inodesize = erofs_inode_meta_size(inode);
 
@@ -1636,6 +1661,10 @@ static int erofs_mkfs_create_directory(const struct erofs_mkfs_btctx *ctx,
 	 * Directory on-disk inodes should be close to other inodes
 	 * in the parent directory since parent directories should
 	 * generally be prioritized.
+	 *
+	 * FIXME: Directory data blocks are allocated later.  A compact
+	 * inode cannot encode a FLAT_PLAIN directory whose first block
+	 * is at UINT32_MAX or above.
 	 */
 	ret = erofs_prepare_inode_buffer(ctx->im, inode);
 	if (ret)
