@@ -249,7 +249,7 @@ static int erofs_rebuild_load_chunk_index(struct erofs_rebuild_params *params,
 	struct erofs_sb_info *dst_sb = params->mergeroot->sbi;
 	int ret;
 	unsigned int unit, chunkbits;
-	struct erofs_chunkitem **idx;
+	union erofs_chunk_index_slot *idx;
 	u64 count, i;
 	erofs_off_t chunksize;
 	erofs_blk_t blkaddr;
@@ -282,7 +282,7 @@ static int erofs_rebuild_load_chunk_index(struct erofs_rebuild_params *params,
 	if (count > min_t(u64, UINT_MAX, SSIZE_MAX) / unit)
 		return -E2BIG;
 	inode->extent_isize = count * unit;
-	idx = calloc(count, max_t(size_t, sizeof(*idx), unit));
+	idx = calloc(count, sizeof(*idx));
 	if (!idx)
 		return -ENOMEM;
 	inode->chunkindexes = idx;
@@ -330,7 +330,7 @@ static int erofs_rebuild_load_chunk_index(struct erofs_rebuild_params *params,
 			ret = PTR_ERR(chunk);
 			goto err;
 		}
-		*idx++ = chunk;
+		idx++->chunk = chunk;
 
 	}
 	inode->datalayout = EROFS_INODE_CHUNK_BASED;

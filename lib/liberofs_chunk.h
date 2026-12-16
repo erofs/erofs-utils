@@ -14,6 +14,12 @@ extern "C"
 
 #include "erofs/internal.h"
 
+/* Each pointer is replaced in place by an on-disk chunk index. */
+union erofs_chunk_index_slot {
+	struct erofs_chunkitem *chunk;
+	struct erofs_inode_chunk_index index;
+};
+
 struct erofs_chunkitem *erofs_get_unhashed_chunk(struct erofs_sb_info *sbi,
 		unsigned int device_id, erofs_blk_t blkaddr,
 		erofs_off_t sourceoffset);
