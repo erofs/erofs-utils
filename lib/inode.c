@@ -1025,7 +1025,9 @@ static int erofs_prepare_inode_buffer(struct erofs_importer *im,
 	if (erofs_inode_need_48bit(inode)) {
 		if (!erofs_sb_has_48bit(sbi))
 			return -ENOSPC;
-		if (inode->inode_isize == sizeof(struct erofs_inode_compact) &&
+		/* Chunk indexes store their own high address bits. */
+		if (inode->datalayout != EROFS_INODE_CHUNK_BASED &&
+		    inode->inode_isize == sizeof(struct erofs_inode_compact) &&
 		    inode->i_nlink != 1) {
 			if (params->force_inodeversion == EROFS_FORCE_INODE_COMPACT) {
 				erofs_err("file %s cannot be in compact form",

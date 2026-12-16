@@ -681,7 +681,7 @@ int tarerofs_write_chunkes(struct erofs_inode *inode, erofs_off_t data_offset)
 		}
 
 		idx++->chunk = chunk;
-		blkaddr += erofs_blknr(sbi, len);
+		blkaddr += BLK_ROUND_UP(sbi, len);
 		data_offset += len;
 	}
 

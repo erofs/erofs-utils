@@ -1241,6 +1241,11 @@ new_inode:
 	ret = tarerofs_apply_xattrs(inode, &eh.xattrs);
 
 out:
+	/* The final headers and end markers count towards the device size. */
+	if (ret == 1 && tar->index_mode && sbi->extra_devices &&
+	    BLK_ROUND_UP(sbi, tar->offset) > UINT32_MAX)
+		erofs_sb_set_48bit(sbi);
+
 	if (eh.path != path)
 		free(eh.path);
 	free(eh.link);
