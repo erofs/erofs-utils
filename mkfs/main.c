@@ -1600,6 +1600,13 @@ static int mkfs_parse_options_cfg(struct erofs_importer_params *params,
 			return err;
 	}
 
+	if (source_mode == EROFS_MKFS_SOURCE_REBUILD &&
+	    dataimport_mode == EROFS_MKFS_DATA_IMPORT_DEFAULT &&
+	    (pclustersize_metabox >= 0 || mkfscfg.inode_metazone)) {
+		erofs_err("blob-index rebuilds do not support -m or --MZ");
+		return -EOPNOTSUPP;
+	}
+
 	if (mkfscfg.omit_fsmeta && (source_mode != EROFS_MKFS_SOURCE_REBUILD ||
 			    dataimport_mode != EROFS_MKFS_DATA_IMPORT_DEFAULT)) {
 		erofs_err("--omit-fsmeta requires blob-index rebuild mode");
