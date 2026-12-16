@@ -184,7 +184,7 @@ int erofs_allocate_inode_bh_data(struct erofs_inode *inode, erofs_blk_t nblocks,
 	struct erofs_sb_info *sbi = inode->sbi;
 	struct erofs_bufmgr *bmgr;
 	struct erofs_buffer_head *bh;
-	int ret, type;
+	int type;
 
 	if (device_id < 0)
 		bmgr = erofs_metadata_bmgr(sbi, false);
@@ -219,8 +219,8 @@ int erofs_allocate_inode_bh_data(struct erofs_inode *inode, erofs_blk_t nblocks,
 	inode->bh_data = bh;
 
 	/* get blkaddr of the bh */
-	ret = erofs_mapbh(NULL, bh->block);
-	DBG_BUGON(ret < 0);
+	erofs_mapbh(NULL, bh->block);
+	DBG_BUGON(bh->block->blkaddr == EROFS_NULL_ADDR);
 
 	/* write blocks except for the tail-end block */
 	if (device_id < 0)
@@ -1166,9 +1166,9 @@ static int erofs_write_tail_end(struct erofs_importer *im,
 				}
 				inode->lazy_tailblock = false;
 			}
-			ret = erofs_mapbh(NULL, bh->block);
+			erofs_mapbh(NULL, bh->block);
 		}
-		DBG_BUGON(ret < 0);
+		DBG_BUGON(bh->block->blkaddr == EROFS_NULL_ADDR);
 		bmgr = (struct erofs_bufmgr *)bh->block->buffers.fsprivate;
 		pos = erofs_btell(bh, true) - erofs_blksiz(sbi);
 
