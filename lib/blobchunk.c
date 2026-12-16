@@ -309,7 +309,8 @@ void erofs_inode_fixup_chunkformat(struct erofs_inode *inode)
 
 		if (chunk->blkaddr == EROFS_NULL_ADDR)
 			continue;
-		if (chunk->blkaddr > UINT32_MAX) {
+		/* The all-ones address denotes a hole in a 32-bit index. */
+		if (chunk->blkaddr >= UINT32_MAX) {
 			_48bit = true;
 			break;
 		}
