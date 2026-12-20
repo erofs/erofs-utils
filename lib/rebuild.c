@@ -551,20 +551,19 @@ static int erofs_rebuild_dirent_iter(struct erofs_dir_context *ctx)
 		if (ret)
 			goto out;
 		mergedir = d->inode;
-		if (erofs_inode_is_whiteout(&src)) {
+		if (!S_ISDIR(src.i_mode)) {
 			/*
-			 * The upper directory hides this whiteout, but older
-			 * layers must stay hidden as well.  Mark the merged
-			 * directory opaque to stop both the current tree merge
-			 * and a later overlayfs merge.
+			 * The upper directory hides this whiteout or other
+			 * non-directory, but older layers must stay hidden as
+			 * well, as overlayfs stops its lookup here.  Mark the
+			 * merged directory opaque to stop both the current
+			 * tree merge and a later overlayfs merge.
 			 */
 			ret = erofs_set_ovl_xattr(mergedir,
 						  EROFS_OVL_XATTR_OPAQUE,
 						  "y", 1);
 			goto out;
 		}
-		if (!S_ISDIR(src.i_mode))
-			goto out;
 		/*
 		 * The lower directory is opaque, so layers below it must stay
 		 * hidden.  Preserve that property on the merged directory.
@@ -762,15 +761,16 @@ static int erofs_rebuild_basedir_dirent_iter(struct erofs_dir_context *ctx)
 	} else if (S_ISDIR(d->inode->i_mode)) {
 		struct erofs_inode *inode = d->inode;
 
-		/* the upper directory hides this whiteout */
-		if (ctx->de_ftype == EROFS_FT_CHRDEV &&
-		    erofs_nid_is_whiteout(dir->sbi, ctx->de_nid))
+		if (ctx->de_ftype != EROFS_FT_DIR &&
+		    ctx->de_ftype != EROFS_FT_UNKNOWN) {
+			/*
+			 * the upper directory hides this whiteout or other
+			 * non-directory, so older layers stay hidden too
+			 */
 			ret = erofs_set_ovl_xattr(inode,
 					EROFS_OVL_XATTR_OPAQUE, "y", 1);
-
-		/* update sub-directories only for recursively loading */
-		if (ctx->de_ftype == EROFS_FT_DIR ||
-		    ctx->de_ftype == EROFS_FT_UNKNOWN) {
+		} else {
+			/* update sub-directories only for recursively loading */
 			erofs_remove_ihash(inode);
 			inode->dev = dir->sbi->dev;
 			inode->i_ino[1] = ctx->de_nid;
