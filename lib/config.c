@@ -155,24 +155,22 @@ void erofs_msg(int dbglv, const char *fmt, ...)
 
 void erofs_update_progressinfo(const char *fmt, ...)
 {
-	char msg[8192];
 	va_list ap;
 
 	if (cfg.c_dbg_lvl >= EROFS_INFO || !cfg.c_showprogress)
 		return;
 
 	va_start(ap, fmt);
-	vsprintf(msg, fmt, ap);
-	va_end(ap);
-
 	if (erofs_stdout_tty) {
-		printf("\r\033[K%s", msg);
+		fputs("\r\033[K", stdout);
+		vprintf(fmt, ap);
 		__erofs_is_progressmsg = true;
 		fflush(stdout);
-		return;
+	} else {
+		vprintf(fmt, ap);
+		fputc('\n', stdout);
 	}
-	fputs(msg, stdout);
-	fputc('\n', stdout);
+	va_end(ap);
 }
 
 unsigned int erofs_get_available_processors(void)
