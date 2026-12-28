@@ -1085,22 +1085,33 @@ static void z_erofs_write_mapheader(struct erofs_inode *inode,
 
 struct z_erofs_metadata_ctx {
 	struct list_head extents;
+	bool consecutive;
 };
 
-static int z_erofs_prepare_layout(struct erofs_inode *inode,
-				  struct list_head *extents,
-				  bool consecutive, bool no_compact)
+static int z_erofs_attach_extents_to_inode(struct erofs_inode *inode,
+					   struct list_head *extents,
+					   bool consecutive)
 {
-	struct erofs_sb_info *sbi = inode->sbi;
 	struct z_erofs_metadata_ctx *ctx;
-	unsigned int metasz;
-	int ret;
 
 	ctx = malloc(sizeof(*ctx));
 	if (!ctx)
 		return -ENOMEM;
 	init_list_head(&ctx->extents);
 	list_splice_tail(extents, &ctx->extents);
+	init_list_head(extents);
+	ctx->consecutive = consecutive;
+	inode->compressmeta = ctx;
+	return 0;
+}
+
+static int z_erofs_prepare_layout(struct erofs_inode *inode, bool no_compact,
+				  bool force_extents)
+{
+	struct erofs_sb_info *sbi = inode->sbi;
+	struct z_erofs_metadata_ctx *ctx = inode->compressmeta;
+	unsigned int metasz;
+	int ret;
 
 	/* if the entire file is a fragment, a simplified form is used. */
 	if (inode->i_size <= inode->fragment_size) {
@@ -1127,7 +1138,8 @@ static int z_erofs_prepare_layout(struct erofs_inode *inode,
 		devid = ei->e.device_id;
 		nexts = 0;
 		list_for_each_entry(ei, &ctx->extents, list) {
-			pstart_hi |= (ei->e.pstart > UINT32_MAX);
+			/* External device bases are assigned after layout selection. */
+			pstart_hi |= ei->e.device_id || ei->e.pstart > UINT32_MAX;
 			if ((ei->e.pstart | ei->e.plen) & ((1U << sbi->blkszbits) - 1))
 				unaligned_data = true;
 			if (pend != ei->e.pstart || devid != ei->e.device_id)
@@ -1154,7 +1166,8 @@ static int z_erofs_prepare_layout(struct erofs_inode *inode,
 		moff = round_up(moff, recsz) -
 			Z_EROFS_MAP_HEADER_START(inode->inode_isize + inode->xattr_isize);
 		metasz = moff + recsz * nexts + 8 * (recsz <= 4);
-		if (unaligned_data || metasz < EROFS_FULL_INDEXES_SZ(inode)) {
+		if (force_extents || unaligned_data ||
+		    metasz < EROFS_FULL_INDEXES_SZ(inode)) {
 			inode->z_lclusterbits = lclusterbits;
 			inode->z_extents = nexts;
 			inode->datalayout = EROFS_INODE_COMPRESSED_FULL;
@@ -1170,7 +1183,7 @@ static int z_erofs_prepare_layout(struct erofs_inode *inode,
 	 */
 	if (inode->fragment_size && inode->fragmentoff >> 32) {
 		inode->datalayout = EROFS_INODE_COMPRESSED_FULL;
-	} else if (!no_compact && consecutive &&
+	} else if (!no_compact && ctx->consecutive &&
 		   inode->z_lclusterbits <= 14) {
 		if (inode->z_lclusterbits <= 12)
 			inode->z_advise |= Z_EROFS_ADVISE_COMPACTED_2B;
@@ -1197,8 +1210,24 @@ static int z_erofs_prepare_layout(struct erofs_inode *inode,
 
 out:
 	inode->extent_isize = metasz;
-	inode->compressmeta = ctx;
 	return 0;
+}
+
+int z_erofs_rebuild_prepare_layout(struct erofs_inode *inode)
+{
+	bool force_extents;
+
+	if (!is_inode_layout_compression(inode) ||
+	    !inode->compressmeta || inode->extent_isize)
+		return 0;
+
+	/* Extent records carry their compression algorithms individually. */
+	force_extents = inode->datalayout == EROFS_INODE_COMPRESSED_FULL &&
+		(inode->z_advise & Z_EROFS_ADVISE_EXTENTS);
+	inode->z_advise &= ~(Z_EROFS_ADVISE_COMPACTED_2B |
+			    Z_EROFS_ADVISE_BIG_PCLUSTER_1 |
+			    Z_EROFS_ADVISE_BIG_PCLUSTER_2);
+	return z_erofs_prepare_layout(inode, false, force_extents);
 }
 
 static void z_erofs_write_extents(struct erofs_inode *inode,
@@ -1473,10 +1502,13 @@ int erofs_commit_compressed_file(struct z_erofs_compress_ictx *ictx,
 	DBG_BUGON(ptotal < ((!!inode->idata_size) << bbits));
 	ptotal -= (u64)(!!inode->idata_size) << bbits;
 
-	ret = z_erofs_prepare_layout(inode, &ictx->extents, !ictx->dedupe,
-				     params->no_zcompact);
+	ret = z_erofs_attach_extents_to_inode(inode, &ictx->extents,
+					      !ictx->dedupe);
 	if (ret)
 		goto err_free_idata;
+	ret = z_erofs_prepare_layout(inode, params->no_zcompact, false);
+	if (ret)
+		goto err_free_meta;
 
 	/* estimate if data compression saves space or not */
 	if (!inode->fragment_size && ptotal + inode->idata_size +
@@ -2619,8 +2651,10 @@ int z_erofs_rebuild_load_metadata(struct erofs_rebuild_params *params,
 		list_add_tail(&ei->list, &extents);
 		map.m_la += map.m_llen;
 	}
+
+	/* The inode writer selects the layout once the xattr size is final. */
 	inode->z_lclusterbits = sbi->blkszbits;
-	err = z_erofs_prepare_layout(inode, &extents, consecutive, false);
+	err = z_erofs_attach_extents_to_inode(inode, &extents, consecutive);
 	if (err)
 		goto err_out;
 	return 0;

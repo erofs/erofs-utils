@@ -1612,6 +1612,10 @@ static int erofs_mkfs_handle_nondirectory(const struct erofs_mkfs_btctx *btctx,
 	if (ret)
 		return ret;
 
+	ret = z_erofs_rebuild_prepare_layout(inode);
+	if (ret)
+		return ret;
+
 	if (S_ISLNK(inode->i_mode)) {
 		char *symlink = inode->i_link;
 
