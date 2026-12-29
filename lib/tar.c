@@ -496,7 +496,7 @@ int tarerofs_parse_pax_header(struct erofs_iostream *ios,
 
 	while (p < buf + size) {
 		char *kv, *key, *value;
-		int len, n, j;
+		int len, n;
 		/* extended records are of the format: "LEN NAME=VALUE\n" */
 		ret = sscanf(p, "%d %n", &len, &n);
 		if (ret < 1 || len <= n || len > buf + size - p) {
@@ -533,9 +533,6 @@ int tarerofs_parse_pax_header(struct erofs_iostream *ios,
 					ret = -ENOMEM;
 					goto out;
 				}
-				j = strlen(eh->path);
-				while (j && eh->path[j - 1] == '/')
-					eh->path[--j] = '\0';
 			} else if (!strncmp(kv, "linkpath=",
 					sizeof("linkpath=") - 1)) {
 				free(eh->link);
@@ -791,7 +788,7 @@ int tarerofs_parse_tar(struct erofs_importer *im, struct erofs_tarfile *tar)
 	struct erofs_sb_info *sbi = im->sbi;
 	struct erofs_inode *root = im->root;
 	bool whout, opq, e = false;
-	char _path[PATH_MAX + 1], *path = _path + 1;
+	char path[PATH_MAX];
 	erofs_os_stat_t st;
 	mode_t mode;
 	erofs_off_t tar_offset, dataoff;
@@ -925,10 +922,6 @@ out_eot:
 			erofs_info("substituting '.' for empty filename");
 			path[0] = '.';
 			path[1] = '\0';
-		} else {
-			*_path = '\0';
-			while (path[j - 1] == '/')
-				path[--j] = '\0';
 		}
 	}
 
@@ -1023,6 +1016,11 @@ out_eot:
 		ret = 0;
 		goto out;
 	}
+
+	/* Preserve the directory marker until the legacy type is decoded. */
+	j = strlen(eh.path);
+	while (j && eh.path[j - 1] == '/')
+		eh.path[--j] = '\0';
 
 	mode = tarerofs_otoi(th->mode, sizeof(th->mode));
 	if (errno)
