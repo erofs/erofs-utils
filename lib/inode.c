@@ -1292,6 +1292,7 @@ int erofs_droid_inode_fsconfig(struct erofs_inode *inode,
 	char *decorated = NULL;
 
 	inode->capabilities = 0;
+	inode->capabilities_permitted_only = false;
 	if (!cfg.fs_config_file && !cfg.mount_point)
 		return 0;
 	/* avoid loading special inodes */
@@ -1309,17 +1310,37 @@ int erofs_droid_inode_fsconfig(struct erofs_inode *inode,
 		fspath = decorated;
 	}
 
-	if (cfg.fs_config_file)
+	if (cfg.fs_config_file) {
+#ifdef HAVE_GET_CANNED_FS_CONFIG
+		struct canned_fs_config_entry entry;
+
+		if (!get_canned_fs_config(fspath, &entry)) {
+			erofs_err("failed to find \"%s\" in canned fs_config",
+				  fspath);
+			free(decorated);
+			return -ENOENT;
+		}
+		uid = entry.uid;
+		gid = entry.gid;
+		mode = entry.mode;
+		inode->capabilities = entry.capabilities;
+		inode->capabilities_permitted_only =
+			entry.capabilities_permitted_only;
+#else
 		canned_fs_config(fspath, S_ISDIR(st->st_mode),
 				 cfg.target_out_path,
 				 &uid, &gid, &mode, &inode->capabilities);
-	else
+#endif
+	} else {
 		fs_config(fspath, S_ISDIR(st->st_mode),
 			  cfg.target_out_path,
 			  &uid, &gid, &mode, &inode->capabilities);
+	}
 
-	erofs_dbg("/%s -> mode = 0x%x, uid = 0x%x, gid = 0x%x, capabilities = 0x%" PRIx64,
-		  fspath, mode, uid, gid, inode->capabilities);
+	erofs_dbg("/%s -> mode = 0x%x, uid = 0x%x, gid = 0x%x, "
+		  "capabilities = 0x%" PRIx64 " (permitted_only=%d)",
+		  fspath, mode, uid, gid, inode->capabilities,
+		  inode->capabilities_permitted_only);
 
 	if (decorated)
 		free(decorated);

@@ -310,6 +310,7 @@ struct erofs_inode {
 
 #ifdef WITH_ANDROID
 	uint64_t capabilities;
+	bool capabilities_permitted_only;
 #endif
 };
 

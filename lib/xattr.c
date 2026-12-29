@@ -684,7 +684,9 @@ static int erofs_droid_xattr_set_caps(struct erofs_inode *inode)
 		return -ENOMEM;
 
 	sprintf(kvbuf, "%s", XATTR_NAME_SECURITY_CAPABILITY);
-	caps.magic_etc = VFS_CAP_REVISION_2 | VFS_CAP_FLAGS_EFFECTIVE;
+	caps.magic_etc = VFS_CAP_REVISION_2;
+	if (!inode->capabilities_permitted_only)
+		caps.magic_etc |= VFS_CAP_FLAGS_EFFECTIVE;
 	caps.data[0].permitted = (u32) capabilities;
 	caps.data[0].inheritable = 0;
 	caps.data[1].permitted = (u32) (capabilities >> 32);
