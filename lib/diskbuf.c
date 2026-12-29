@@ -7,6 +7,9 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <stdlib.h>
+#ifdef HAVE_SYS_STATFS_H
+#include <sys/statfs.h>
+#endif
 
 /* A simple approach to avoid creating too many temporary files */
 static struct erofs_diskbufstrm {
@@ -89,6 +92,23 @@ int erofs_os_tmpfile(void)
 }
 #endif
 
+#ifndef _WIN32
+static bool erofs_should_force_tmpfile(struct erofs_vfile *vf)
+{
+#if defined(HAVE_SYS_STATFS_H) && defined(HAVE_FSTATFS)
+	struct statfs stfs;
+
+	/*
+	 * On ZFS, SEEK_DATA on a dirty file can wait for a txg sync.
+	 * Keep diskbuf separate so each output chunk doesn't dirty it again.
+	 */
+	if (!vf->ops && !fstatfs(vf->fd, &stfs))
+		return stfs.f_type == 0x2fc12fc1;
+#endif
+	return !!vf->ops;
+}
+#endif
+
 int erofs_diskbuf_init(unsigned int nstrms)
 {
 	struct erofs_diskbufstrm *strm;
@@ -108,7 +128,8 @@ int erofs_diskbuf_init(unsigned int nstrms)
 		 * 2 TiB scratch range.
 		 */
 #ifndef _WIN32
-		if (strm == dbufstrm && !g_sbi.bdev.ops) {
+		if (strm == dbufstrm &&
+		    !erofs_should_force_tmpfile(&g_sbi.bdev)) {
 			strm->devpos = 1ULL << 40;
 			if (!ftruncate(g_sbi.bdev.fd, strm->devpos << 1)) {
 				strm->fd = dup(g_sbi.bdev.fd);
