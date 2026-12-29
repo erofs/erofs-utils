@@ -1503,7 +1503,7 @@ static void erofs_fixup_meta_blkaddr(struct erofs_inode *root)
 	struct erofs_buffer_head *const bh = root->bh;
 	struct erofs_sb_info *sbi = root->sbi;
 	int bsz = erofs_blksiz(sbi);
-	int meta_offset = 0;
+	s64 meta_offset = 0;
 	erofs_off_t off;
 
 	erofs_mapbh(NULL, bh->block);
