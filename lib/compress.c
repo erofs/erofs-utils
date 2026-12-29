@@ -1558,6 +1558,7 @@ err_free_idata:
 		free(inode->idata);
 		inode->idata = NULL;
 	}
+	inode->idata_size = 0;
 	return ret;
 }
 
@@ -2245,6 +2246,7 @@ err_free_idata:
 		free(inode->idata);
 		inode->idata = NULL;
 	}
+	inode->idata_size = 0;
 out:
 #ifdef EROFS_MT_ENABLED
 	pthread_mutex_lock(&ictx->mutex);
