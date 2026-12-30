@@ -855,6 +855,7 @@ int erofs_iflush(struct erofs_inode *inode)
 
 	switch (inode->inode_isize) {
 	case sizeof(struct erofs_inode_compact):
+		DBG_BUGON(inode->i_mtime - sbi->epoch > UINT32_MAX);
 		fmt |= 0 | (inode->datalayout << 1);
 		u.dic.i_xattr_icount = cpu_to_le16(icount);
 		u.dic.i_mode = cpu_to_le16(inode->i_mode);
@@ -1263,8 +1264,10 @@ static bool erofs_should_use_inode_extended(struct erofs_importer *im,
 	if (inode->i_nlink > USHRT_MAX)
 		return true;
 	if (!erofs_is_special_identifier(path) &&
-	    !erofs_sb_has_48bit(inode->sbi) &&
 	    inode->i_mtime != inode->sbi->epoch) {
+		/* Compact mtimes are unsigned 32-bit offsets in 48-bit layouts. */
+		if (erofs_sb_has_48bit(inode->sbi))
+			return inode->i_mtime - inode->sbi->epoch > UINT32_MAX;
 		if (!params->ignore_mtime)
 			return true;
 		inode->i_mtime = inode->sbi->epoch;
