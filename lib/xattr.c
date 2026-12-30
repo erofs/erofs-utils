@@ -516,7 +516,9 @@ static int read_xattrs_from_file(struct erofs_sb_info *sbi, const char *path,
 		if (inode) {
 			if (erofs_is_ovl_xattr(key, EROFS_OVL_XATTR_ORIGIN))
 				inode->origin = true;
-			if (erofs_is_ovl_xattr(key, EROFS_OVL_XATTR_OPAQUE))
+			if (erofs_is_ovl_xattr(key, EROFS_OVL_XATTR_OPAQUE) &&
+			    item->len[1] == 1 &&
+			    item->kvbuf[EROFS_XATTR_KSIZE(item->len)] == 'y')
 				inode->opaque |= S_ISDIR(inode->i_mode);
 			ret = erofs_inode_xattr_add(&inode->i_xattrs, item);
 			if (ret < 0)
@@ -645,6 +647,9 @@ int erofs_set_ovl_xattr(struct erofs_inode *inode, enum erofs_ovl_xattr type,
 			return 0;
 		*flag = true;
 	}
+	/* Replace a non-opaque hint such as "x" with the opaque marker. */
+	if (type == EROFS_OVL_XATTR_OPAQUE)
+		erofs_removexattr(inode, erofs_ovl_xattr_names[type]);
 	return erofs_vfs_setxattr(inode, erofs_ovl_xattr_names[type], value, size);
 }
 
@@ -765,7 +770,6 @@ int erofs_read_xattrs_from_disk(struct erofs_inode *inode)
 				ret = -EINVAL;
 				goto out;
 			}
-			inode->opaque = true;
 		}
 
 		ret = erofs_getxattr(inode, key, NULL, 0);
@@ -789,6 +793,9 @@ int erofs_read_xattrs_from_disk(struct erofs_inode *inode)
 
 		if (erofs_is_ovl_xattr(key, EROFS_OVL_XATTR_ORIGIN))
 			inode->origin = true;
+		if (erofs_is_ovl_xattr(key, EROFS_OVL_XATTR_OPAQUE) &&
+		    size == 1 && *(char *)value == 'y')
+			inode->opaque = true;
 		ret = erofs_vfs_setxattr(inode, key, value, size);
 		free(value);
 		if (ret)

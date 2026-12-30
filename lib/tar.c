@@ -425,8 +425,11 @@ int tarerofs_apply_xattrs(struct erofs_inode *inode, struct list_head *xattrs)
 			continue;
 		if (erofs_is_ovl_xattr(item->kv, EROFS_OVL_XATTR_ORIGIN))
 			inode->origin = true;
-		if (erofs_is_ovl_xattr(item->kv, EROFS_OVL_XATTR_OPAQUE))
-			inode->opaque |= S_ISDIR(inode->i_mode);
+		if (erofs_is_ovl_xattr(item->kv, EROFS_OVL_XATTR_OPAQUE)) {
+			erofs_clear_ovl_xattr(inode, EROFS_OVL_XATTR_OPAQUE);
+			inode->opaque = S_ISDIR(inode->i_mode) &&
+					vsz == 1 && v[0] == 'y';
+		}
 		ret = erofs_vfs_setxattr(inode, item->kv, v, vsz);
 		if (ret == -ENODATA)
 			erofs_err("Failed to set xattr(%s)=%.*s to file %s",
