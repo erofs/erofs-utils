@@ -15,9 +15,11 @@
 #include "erofs/xattr.h"
 #include "erofs/internal.h"
 #include "erofs/io.h"
+#include "erofs/lock.h"
 #include "liberofs_chunk.h"
 #include "liberofs_rebuild.h"
 #include "liberofs_uuid.h"
+#include "liberofs_xxhash.h"
 
 #ifdef HAVE_LINUX_AUFS_TYPE_H
 #include <linux/aufs_type.h>
@@ -26,6 +28,113 @@
 #define AUFS_DIROPQ_NAME	AUFS_WH_PFX ".opq"
 #define AUFS_WH_DIROPQ		AUFS_WH_PFX AUFS_DIROPQ_NAME
 #endif
+
+/* Keep chains short for million-entry imports (16 MiB on 64-bit systems). */
+#define EROFS_REBUILD_DENTRY_HASHSIZE	1048576
+
+struct erofs_rebuild_global {
+	erofs_mutex_t lock;
+	/* Init and exit are serialized against all dentry users. */
+	bool initialized;
+	struct list_head heads[EROFS_REBUILD_DENTRY_HASHSIZE];
+};
+
+static struct erofs_rebuild_global g_erofs_rebuild;
+
+struct erofs_dentry_indexed {
+	struct list_head list;
+	struct erofs_inode *parent;
+	/* Keep last: base ends in a flexible array for the entry name. */
+	struct erofs_dentry base;
+};
+
+static unsigned int erofs_rebuild_dentry_hash(struct erofs_inode *parent,
+					      const char *name, size_t len)
+{
+	u64 addr = (uintptr_t)parent;
+
+	return xxh32(name, len, addr ^ (addr >> 32)) &
+		(EROFS_REBUILD_DENTRY_HASHSIZE - 1);
+}
+
+void erofs_rebuild_dentry_index_init(void)
+{
+	struct erofs_rebuild_global *rbg = &g_erofs_rebuild;
+	unsigned int i;
+
+	if (rbg->initialized)
+		return;
+	for (i = 0; i < ARRAY_SIZE(rbg->heads); ++i)
+		init_list_head(&rbg->heads[i]);
+	erofs_mutex_init(&rbg->lock);
+	rbg->initialized = true;
+}
+
+void erofs_d_free(struct erofs_dentry *d)
+{
+	struct erofs_dentry_indexed *indexed;
+	struct erofs_rebuild_global *rbg = &g_erofs_rebuild;
+
+	if (!(d->flags & EROFS_DENTRY_FLAG_INDEXED)) {
+		free(d);
+		return;
+	}
+	indexed = container_of(d, struct erofs_dentry_indexed, base);
+	erofs_mutex_lock(&rbg->lock);
+	list_del(&indexed->list);
+	erofs_mutex_unlock(&rbg->lock);
+	free(indexed);
+}
+
+int erofs_rebuild_dentry_index_exit(void)
+{
+	struct erofs_rebuild_global *rbg = &g_erofs_rebuild;
+	unsigned int i;
+
+	if (!rbg->initialized)
+		return 0;
+	/* Keep the index alive until all indexed dentries have been freed. */
+	for (i = 0; i < ARRAY_SIZE(rbg->heads); ++i)
+		if (!list_empty(&rbg->heads[i])) {
+			DBG_BUGON(1);
+			return -EBUSY;
+		}
+#ifdef EROFS_MT_ENABLED
+	pthread_mutex_destroy(&rbg->lock);
+#endif
+	rbg->initialized = false;
+	return 0;
+}
+
+struct erofs_dentry *erofs_d_alloc_indexed(struct erofs_inode *parent,
+					  const char *name)
+{
+	struct erofs_rebuild_global *rbg = &g_erofs_rebuild;
+	unsigned int namelen, fsz;
+	struct erofs_dentry_indexed *indexed;
+	struct erofs_dentry *d;
+
+	if (!rbg->initialized)
+		return erofs_d_alloc(parent, name);
+	namelen = strlen(name);
+	if (namelen > EROFS_NAME_LEN) {
+		DBG_BUGON(1);
+		return ERR_PTR(-ENAMETOOLONG);
+	}
+	fsz = round_up(namelen + 1, EROFS_DENTRY_NAME_ALIGNMENT);
+	indexed = malloc(sizeof(*indexed) + fsz);
+	if (!indexed)
+		return ERR_PTR(-ENOMEM);
+	d = &indexed->base;
+	__erofs_d_alloc(d, parent, name, namelen);
+	indexed->parent = parent;
+	d->flags |= EROFS_DENTRY_FLAG_INDEXED;
+	erofs_mutex_lock(&rbg->lock);
+	list_add_tail(&indexed->list, &rbg->heads[
+		erofs_rebuild_dentry_hash(parent, d->name, d->namelen)]);
+	erofs_mutex_unlock(&rbg->lock);
+	return d;
+}
 
 /*
  * These non-existent parent directories are created with the same permissions
@@ -63,7 +172,7 @@ static struct erofs_dentry *erofs_rebuild_mkdir(struct erofs_inode *dir,
 	inode->dev = dir->dev;
 	inode->i_nlink = 2;
 
-	d = erofs_d_alloc(dir, s);
+	d = erofs_d_alloc_indexed(dir, s);
 	if (IS_ERR(d)) {
 		erofs_iput(inode);
 	} else {
@@ -75,8 +184,25 @@ static struct erofs_dentry *erofs_rebuild_mkdir(struct erofs_inode *dir,
 
 struct erofs_dentry *erofs_d_lookup(struct erofs_inode *dir, const char *name)
 {
+	struct erofs_rebuild_global *rbg = &g_erofs_rebuild;
 	struct erofs_dentry *d;
 
+	if (rbg->initialized) {
+		struct erofs_dentry_indexed *indexed;
+		struct list_head *head = &rbg->heads[
+			erofs_rebuild_dentry_hash(dir, name, strlen(name))];
+
+		d = NULL;
+		erofs_mutex_lock(&rbg->lock);
+		list_for_each_entry(indexed, head, list)
+			if (indexed->parent == dir &&
+			    !strcmp(indexed->base.name, name)) {
+				d = &indexed->base;
+				break;
+			}
+		erofs_mutex_unlock(&rbg->lock);
+		return d;
+	}
 	list_for_each_entry(d, &dir->i_subdirs, d_child)
 		if (!strcmp(d->name, name))
 			return d;
@@ -130,7 +256,7 @@ static struct erofs_dentry *erofs_rebuild_follow_link(struct erofs_inode *root,
 		if (d->type == EROFS_FT_UNKNOWN) {
 			/* The unresolved target does not own an inode. */
 			list_del(&d->d_child);
-			free(d);
+			erofs_d_free(d);
 			return ERR_PTR(-ENOENT);
 		}
 		if (d->type != EROFS_FT_SYMLINK)
@@ -218,7 +344,7 @@ static struct erofs_dentry *__erofs_rebuild_get_dentry(struct erofs_inode *root,
 				if (IS_ERR(d))
 					return d;
 			} else {
-				d = erofs_d_alloc(pwd, s);
+				d = erofs_d_alloc_indexed(pwd, s);
 				if (IS_ERR(d))
 					return d;
 				d->type = EROFS_FT_UNKNOWN;
@@ -256,7 +382,7 @@ void erofs_rebuild_cleanup_tree(struct erofs_inode *inode)
 				erofs_rebuild_cleanup_tree(d->inode);
 			erofs_iput(d->inode);
 		}
-		free(d);
+		erofs_d_free(d);
 	}
 }
 

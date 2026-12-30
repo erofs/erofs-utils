@@ -1864,6 +1864,7 @@ int main(int argc, char **argv)
 	struct erofs_inode *root = NULL;
 	bool tar_index_512b = false;
 	bool tree_dump_started = false;
+	bool rebuild;
 	struct timeval t;
 	FILE *blklst = NULL;
 	int err;
@@ -2007,6 +2008,10 @@ int main(int argc, char **argv)
 	importer_params.chunkszbits_def = mkfscfg.chunkbits;
 	if (mkfs_manifest_rebuild && !mkfscfg.chunkbits)
 		importer_params.chunkszbits_def = g_sbi.blkszbits;
+	rebuild = manifest_file || source_mode != EROFS_MKFS_SOURCE_LOCALDIR;
+	/* Only imports and incremental builds need dentry lookups. */
+	if (rebuild || incremental_mode)
+		erofs_rebuild_dentry_index_init();
 	err = erofs_importer_init(&importer);
 	if (err)
 		goto exit;
@@ -2050,7 +2055,7 @@ int main(int argc, char **argv)
 			goto exit;
 	}
 
-	if (source_mode == EROFS_MKFS_SOURCE_LOCALDIR && !manifest_file) {
+	if (!rebuild) {
 		erofs_os_stat_t st;
 
 		err = erofs_load_shared_xattrs_from_path(&g_sbi, cfg.c_src_path,
@@ -2170,9 +2175,7 @@ int main(int argc, char **argv)
 
 	/* Dump jobs may take ownership of inode references from here on. */
 	tree_dump_started = true;
-	err = erofs_importer_load_tree(&importer, manifest_file ||
-				       source_mode != EROFS_MKFS_SOURCE_LOCALDIR,
-				       incremental_mode);
+	err = erofs_importer_load_tree(&importer, rebuild, incremental_mode);
 	if (err)
 		goto exit;
 
@@ -2244,6 +2247,13 @@ exit:
 			close(erofstar.ios.dumpfd);
 	}
 	erofs_importer_exit(&importer);
+	/*
+	 * TODO: Release dump-job and traversal inode references and clean up
+	 * the remaining tree on errors, so the in-memory dentry lookup index
+	 * can also be torn down after a failed build.
+	 */
+	if (!err)
+		err = erofs_rebuild_dentry_index_exit();
 
 	if (err) {
 		erofs_err("\tCould not format the device : %s\n",

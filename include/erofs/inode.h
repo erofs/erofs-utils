@@ -35,8 +35,12 @@ struct erofs_inode *erofs_iget(dev_t dev, ino_t ino);
 unsigned int erofs_iput(struct erofs_inode *inode);
 erofs_nid_t erofs_lookupnid(struct erofs_inode *inode);
 int erofs_iflush(struct erofs_inode *inode);
+void __erofs_d_alloc(struct erofs_dentry *d, struct erofs_inode *parent,
+		     const char *name, unsigned int namelen);
 struct erofs_dentry *erofs_d_alloc(struct erofs_inode *parent,
 				   const char *name);
+/* Does not unlink d_child. */
+void erofs_d_free(struct erofs_dentry *d);
 int erofs_allocate_inode_bh_data(struct erofs_inode *inode, erofs_blk_t nblocks,
 				 int device_id);
 bool erofs_nid_is_whiteout(struct erofs_sb_info *sbi, erofs_nid_t nid);

@@ -274,7 +274,7 @@ out_inode:
 	erofs_iput(inode);
 out_dentry:
 	list_del(&d->d_child);
-	free(d);
+	erofs_d_free(d);
 	return ret;
 }
 

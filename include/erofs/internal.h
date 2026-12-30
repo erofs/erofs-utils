@@ -359,6 +359,7 @@ static inline struct erofs_inode *erofs_parent_inode(struct erofs_inode *inode)
 
 #define EROFS_DENTRY_FLAG_VALIDNID	0x01
 #define EROFS_DENTRY_FLAG_FIXUP_PNID	0x02
+#define EROFS_DENTRY_FLAG_INDEXED		0x04
 struct erofs_dentry {
 	struct list_head d_child;	/* child of parent list */
 	union {

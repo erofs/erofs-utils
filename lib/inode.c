@@ -129,7 +129,7 @@ unsigned int erofs_iput(struct erofs_inode *inode)
 		return got;
 
 	list_for_each_entry_safe(d, t, &inode->i_subdirs, d_child)
-		free(d);
+		erofs_d_free(d);
 
 	z_erofs_free_metadata(inode);
 	erofs_remove_ihash(inode);
@@ -152,6 +152,20 @@ unsigned int erofs_iput(struct erofs_inode *inode)
 	return 0;
 }
 
+void __erofs_d_alloc(struct erofs_dentry *d, struct erofs_inode *parent,
+		     const char *name, unsigned int namelen)
+{
+	unsigned int fsz = round_up(namelen + 1, EROFS_DENTRY_NAME_ALIGNMENT);
+
+	memcpy(d->name, name, namelen);
+	memset(d->name + namelen, 0, fsz - namelen);
+	d->inode = NULL;
+	d->namelen = namelen;
+	d->type = EROFS_FT_UNKNOWN;
+	d->flags = 0;
+	list_add_tail(&d->d_child, &parent->i_subdirs);
+}
+
 struct erofs_dentry *erofs_d_alloc(struct erofs_inode *parent,
 				   const char *name)
 {
@@ -166,14 +180,7 @@ struct erofs_dentry *erofs_d_alloc(struct erofs_inode *parent,
 	d = malloc(sizeof(*d) + fsz);
 	if (!d)
 		return ERR_PTR(-ENOMEM);
-
-	memcpy(d->name, name, namelen);
-	memset(d->name + namelen, 0, fsz - namelen);
-	d->inode = NULL;
-	d->namelen = namelen;
-	d->type = EROFS_FT_UNKNOWN;
-	d->flags = 0;
-	list_add_tail(&d->d_child, &parent->i_subdirs);
+	__erofs_d_alloc(d, parent, name, namelen);
 	return d;
 }
 
@@ -1961,7 +1968,7 @@ static int erofs_mkfs_import_localdir(struct erofs_importer *im, struct erofs_in
 		if (rule)
 			continue;
 
-		d = erofs_d_alloc(dir, dp->d_name);
+		d = erofs_d_alloc_indexed(dir, dp->d_name);
 		if (IS_ERR(d)) {
 			ret = PTR_ERR(d);
 			goto err_closedir;
@@ -2022,7 +2029,7 @@ static void erofs_dentry_kill(struct erofs_dentry *d)
 {
 	list_del(&d->d_child);
 	erofs_d_invalidate(d);
-	free(d);
+	erofs_d_free(d);
 }
 
 static int erofs_prepare_dir_inode(const struct erofs_mkfs_btctx *ctx,

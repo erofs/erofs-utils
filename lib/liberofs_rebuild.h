@@ -22,6 +22,11 @@ struct erofs_dentry *erofs_rebuild_get_dentry(struct erofs_inode *pwd,
 
 void erofs_rebuild_cleanup_tree(struct erofs_inode *inode);
 
+void erofs_rebuild_dentry_index_init(void);
+int erofs_rebuild_dentry_index_exit(void);
+struct erofs_dentry *erofs_d_alloc_indexed(struct erofs_inode *parent,
+					  const char *name);
+
 int erofs_rebuild_load_tree(struct erofs_rebuild_params *params);
 
 int erofs_rebuild_load_basedir(struct erofs_inode *dir, u64 *nr_subdirs,
