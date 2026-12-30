@@ -1163,6 +1163,8 @@ out_eot:
 
 			tarerofs_remove_inode(d->inode);
 			erofs_iput(d->inode);
+			/* Restore the placeholder state while borrowing the parent. */
+			d->type = EROFS_FT_UNKNOWN;
 			d->inode = parent;
 			goto new_inode;
 		}
@@ -1269,6 +1271,8 @@ out:
 		free(eh.path);
 	free(eh.link);
 	tarerofs_remove_xattrs(&eh.xattrs);
+	if (ret < 0)
+		erofs_rebuild_cleanup_tree(root);
 	return ret;
 
 invalid_tar:

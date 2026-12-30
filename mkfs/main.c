@@ -1863,6 +1863,7 @@ int main(int argc, char **argv)
 	};
 	struct erofs_inode *root = NULL;
 	bool tar_index_512b = false;
+	bool tree_dump_started = false;
 	struct timeval t;
 	FILE *blklst = NULL;
 	int err;
@@ -2167,6 +2168,8 @@ int main(int argc, char **argv)
 		}
 	}
 
+	/* Dump jobs may take ownership of inode references from here on. */
+	tree_dump_started = true;
 	err = erofs_importer_load_tree(&importer, manifest_file ||
 				       source_mode != EROFS_MKFS_SOURCE_LOCALDIR,
 				       incremental_mode);
@@ -2208,8 +2211,11 @@ int main(int argc, char **argv)
 		fclose(vmdk_dcf);
 	}
 exit:
-	if (root)
+	if (root) {
+		if (!tree_dump_started)
+			erofs_rebuild_cleanup_tree(root);
 		erofs_iput(root);
+	}
 	z_erofs_dedupe_exit();
 	blklst = erofs_blocklist_close();
 	if (blklst)

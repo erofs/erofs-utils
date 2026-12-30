@@ -243,6 +243,23 @@ struct erofs_dentry *erofs_rebuild_get_dentry(struct erofs_inode *pwd,
 					  to_head, 0);
 }
 
+void erofs_rebuild_cleanup_tree(struct erofs_inode *inode)
+{
+	struct erofs_dentry *d, *n;
+
+	list_for_each_entry_safe(d, n, &inode->i_subdirs, d_child) {
+		list_del(&d->d_child);
+		/* Unresolved entries borrow their parent inode, not a reference. */
+		if (d->type != EROFS_FT_UNKNOWN &&
+		    !(d->flags & EROFS_DENTRY_FLAG_VALIDNID) && d->inode) {
+			if (!is_dot_dotdot(d->name))
+				erofs_rebuild_cleanup_tree(d->inode);
+			erofs_iput(d->inode);
+		}
+		free(d);
+	}
+}
+
 static int erofs_rebuild_map_dev(struct erofs_rebuild_params *params,
 				 struct erofs_inode *inode, struct erofs_map_dev *mdev)
 {
