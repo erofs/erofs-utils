@@ -1554,6 +1554,13 @@ static int mkfs_parse_options_cfg(struct erofs_importer_params *params,
 	if (manifest_file && source_mode != EROFS_MKFS_SOURCE_LOCALDIR)
 		return -EINVAL;
 
+	if (mkfscfg.blobdev_path &&
+	    ((source_mode == EROFS_MKFS_SOURCE_TAR && erofstar.index_mode) ||
+	     (source_mode == EROFS_MKFS_SOURCE_OCI && mkfs_oci_tarindex_mode))) {
+		erofs_err("--blobdev is incompatible with tar/OCI index mode");
+		return -EINVAL;
+	}
+
 	/* TODO: can be implemented with (deviceslot) mapped_blkaddr */
 	if (mkfscfg.blobdev_path &&
 	    cfg.c_force_chunkformat == FORCE_INODE_BLOCK_MAP) {
