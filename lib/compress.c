@@ -66,7 +66,12 @@ struct z_erofs_compress_ictx {		/* inode context */
 #endif
 };
 
-static struct z_erofs_compress_ictx g_ictx;
+static struct z_erofs_compress_ictx g_ictx = {
+#ifdef EROFS_MT_ENABLED
+	.mutex = PTHREAD_MUTEX_INITIALIZER,
+	.cond = PTHREAD_COND_INITIALIZER,
+#endif
+};
 
 struct z_erofs_compress_sctx {		/* segment context */
 	union {
@@ -1981,8 +1986,6 @@ static int z_erofs_mt_global_init(struct erofs_importer *im)
 		}
 		z_erofs_mt_enabled = true;
 	}
-	pthread_mutex_init(&g_ictx.mutex, NULL);
-	pthread_cond_init(&g_ictx.cond, NULL);
 	return 0;
 }
 
