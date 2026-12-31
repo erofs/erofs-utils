@@ -70,6 +70,8 @@ static struct z_erofs_compress_ictx g_ictx = {
 #ifdef EROFS_MT_ENABLED
 	.mutex = PTHREAD_MUTEX_INITIALIZER,
 	.cond = PTHREAD_COND_INITIALIZER,
+#else
+	.seg_num = 1,
 #endif
 };
 
@@ -2221,7 +2223,6 @@ int erofs_write_compressed_file(struct z_erofs_compress_ictx *ictx)
 	}
 	pstart = erofs_pos(sbi, erofs_mapbh(NULL, bh->block));
 
-	ictx->seg_num = 1;
 	sctx = (struct z_erofs_compress_sctx) {
 		.ictx = ictx,
 		.queue = g_queue,
