@@ -715,7 +715,7 @@ static int erofs_rebuild_dirent_iter(struct erofs_dir_context *ctx)
 		 * The lower directory is opaque, so layers below it must stay
 		 * hidden.  Preserve that property on the merged directory.
 		 */
-		if (erofs_has_ovl_xattr(&src, EROFS_OVL_XATTR_OPAQUE))
+		if (erofs_ovl_xattr_is_opaque(&src))
 			ret = erofs_set_ovl_xattr(mergedir,
 						  EROFS_OVL_XATTR_OPAQUE,
 						  "y", 1);
@@ -959,7 +959,7 @@ int erofs_rebuild_load_basedir(struct erofs_inode *dir, u64 *nr_subdirs,
 	}
 
 	/* the lower opaque directory gets merged */
-	if (erofs_has_ovl_xattr(&fakeinode, EROFS_OVL_XATTR_OPAQUE))
+	if (erofs_ovl_xattr_is_opaque(&fakeinode))
 		ret = erofs_set_ovl_xattr(dir, EROFS_OVL_XATTR_OPAQUE, "y", 1);
 	erofs_inode_free_xattrs(&fakeinode);
 	if (ret)

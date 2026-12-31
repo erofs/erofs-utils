@@ -663,9 +663,13 @@ void erofs_clear_ovl_xattr(struct erofs_inode *inode, enum erofs_ovl_xattr type)
 		inode->origin = false;
 }
 
-bool erofs_has_ovl_xattr(struct erofs_inode *inode, enum erofs_ovl_xattr type)
+bool erofs_ovl_xattr_is_opaque(struct erofs_inode *inode)
 {
-	return erofs_getxattr(inode, erofs_ovl_xattr_names[type], NULL, 0) >= 0;
+	char value;
+	int ret;
+
+	ret = erofs_getxattr(inode, OVL_XATTR_OPAQUE, &value, sizeof(value));
+	return ret == sizeof(value) && value == 'y';
 }
 
 #ifdef WITH_ANDROID
