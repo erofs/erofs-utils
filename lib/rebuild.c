@@ -29,13 +29,14 @@
 #define AUFS_WH_DIROPQ		AUFS_WH_PFX AUFS_DIROPQ_NAME
 #endif
 
-/* Keep chains short for million-entry imports (16 MiB on 64-bit systems). */
-#define EROFS_REBUILD_DENTRY_HASHSIZE	1048576
+/* Use 1 MiB of bucket heads on 64-bit systems. */
+#define EROFS_REBUILD_DENTRY_HASHSIZE	65536
 
 struct erofs_rebuild_global {
 	erofs_mutex_t lock;
 	/* Init and exit are serialized against all dentry users. */
 	bool initialized;
+	/* A NULL next pointer marks a bucket that has never been used. */
 	struct list_head heads[EROFS_REBUILD_DENTRY_HASHSIZE];
 };
 
@@ -60,12 +61,9 @@ static unsigned int erofs_rebuild_dentry_hash(struct erofs_inode *parent,
 void erofs_rebuild_dentry_index_init(void)
 {
 	struct erofs_rebuild_global *rbg = &g_erofs_rebuild;
-	unsigned int i;
 
 	if (rbg->initialized)
 		return;
-	for (i = 0; i < ARRAY_SIZE(rbg->heads); ++i)
-		init_list_head(&rbg->heads[i]);
 	erofs_mutex_init(&rbg->lock);
 	rbg->initialized = true;
 }
@@ -95,7 +93,7 @@ int erofs_rebuild_dentry_index_exit(void)
 		return 0;
 	/* Keep the index alive until all indexed dentries have been freed. */
 	for (i = 0; i < ARRAY_SIZE(rbg->heads); ++i)
-		if (!list_empty(&rbg->heads[i])) {
+		if (rbg->heads[i].next && !list_empty(&rbg->heads[i])) {
 			DBG_BUGON(1);
 			return -EBUSY;
 		}
@@ -113,6 +111,7 @@ struct erofs_dentry *erofs_d_alloc_indexed(struct erofs_inode *parent,
 	unsigned int namelen, fsz;
 	struct erofs_dentry_indexed *indexed;
 	struct erofs_dentry *d;
+	struct list_head *head;
 
 	if (!rbg->initialized)
 		return erofs_d_alloc(parent, name);
@@ -129,9 +128,12 @@ struct erofs_dentry *erofs_d_alloc_indexed(struct erofs_inode *parent,
 	__erofs_d_alloc(d, parent, name, namelen);
 	indexed->parent = parent;
 	d->flags |= EROFS_DENTRY_FLAG_INDEXED;
+	head = &rbg->heads[
+		erofs_rebuild_dentry_hash(parent, d->name, d->namelen)];
 	erofs_mutex_lock(&rbg->lock);
-	list_add_tail(&indexed->list, &rbg->heads[
-		erofs_rebuild_dentry_hash(parent, d->name, d->namelen)]);
+	if (!head->next)
+		init_list_head(head);
+	list_add_tail(&indexed->list, head);
 	erofs_mutex_unlock(&rbg->lock);
 	return d;
 }
@@ -194,12 +196,14 @@ struct erofs_dentry *erofs_d_lookup(struct erofs_inode *dir, const char *name)
 
 		d = NULL;
 		erofs_mutex_lock(&rbg->lock);
-		list_for_each_entry(indexed, head, list)
-			if (indexed->parent == dir &&
-			    !strcmp(indexed->base.name, name)) {
-				d = &indexed->base;
-				break;
-			}
+		if (head->next) {
+			list_for_each_entry(indexed, head, list)
+				if (indexed->parent == dir &&
+				    !strcmp(indexed->base.name, name)) {
+					d = &indexed->base;
+					break;
+				}
+		}
 		erofs_mutex_unlock(&rbg->lock);
 		return d;
 	}
