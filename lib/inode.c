@@ -1273,11 +1273,12 @@ static bool erofs_should_use_inode_extended(struct erofs_importer *im,
 	if (!erofs_is_special_identifier(path) &&
 	    inode->i_mtime != inode->sbi->epoch) {
 		/* Compact mtimes are unsigned 32-bit offsets in 48-bit layouts. */
-		if (erofs_sb_has_48bit(inode->sbi))
-			return inode->i_mtime - inode->sbi->epoch > UINT32_MAX;
+		if (erofs_sb_has_48bit(inode->sbi) &&
+		    inode->i_mtime - inode->sbi->epoch <= UINT32_MAX)
+			return false;
 		if (!params->ignore_mtime)
 			return true;
-		inode->i_mtime = inode->sbi->epoch;
+		inode->i_mtime = inode->sbi->epoch + inode->sbi->build_time;
 	}
 	return false;
 }
