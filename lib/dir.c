@@ -4,13 +4,13 @@
 #include "erofs/print.h"
 #include "erofs/dir.h"
 
-/* filename should not have a '/' in the name string */
+/* Counted filenames must not contain NUL or '/' */
 static bool erofs_validate_filename(const char *dname, int size)
 {
-	char *name = (char *)dname;
+	const char *name = dname;
 
-	while (name - dname < size && *name != '\0') {
-		if (*name == '/')
+	while (name - dname < size) {
+		if (*name == '\0' || *name == '/')
 			return false;
 		++name;
 	}
